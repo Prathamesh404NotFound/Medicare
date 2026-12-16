@@ -25,11 +25,12 @@ export interface ParsedFirebaseConfig {
   } | null;
 }
 
-export interface GoogleUserPayload {
+export interface FirebaseAuthUserPayload {
   uid: string;
   email: string | null;
   displayName: string | null;
   photoURL: string | null;
+  provider: 'google' | 'password';
 }
 
 function cleanEnvValue(value: unknown): string {
@@ -93,24 +94,39 @@ export function mapFirebaseAuthError(error: unknown, hostname?: string): string 
       return `This domain${hostHint} is not authorized in Firebase Authentication. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     }
     case 'auth/operation-not-allowed':
-      return 'Google Sign-In is not enabled in Firebase Authentication yet. Enable the Google provider in Firebase Console -> Authentication -> Sign-in method.';
+      return 'This sign-in provider is not enabled in Firebase Authentication yet. Enable Google and Email/Password under Firebase Console -> Authentication -> Sign-in method.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password. Please check your credentials or continue with Google.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in or using Continue with Google.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Please use at least 8 characters with letters and numbers.';
+    case 'auth/requires-recent-login':
+      return 'For your security, please sign out and sign back in before completing this action.';
     case 'auth/network-request-failed':
-      return 'Network error while connecting to Google Sign-In. Check your connection and try again.';
+      return 'Network error while connecting to authentication. Check your connection and try again.';
     case 'auth/account-exists-with-different-credential':
       return 'An account already exists with this email using a different sign-in method.';
     case 'auth/user-disabled':
-      return 'This Google account has been disabled in Firebase Authentication.';
+      return 'This account has been disabled in Firebase Authentication.';
     case 'auth/too-many-requests':
-      return 'Too many sign-in attempts. Please wait a moment and try again.';
+      return 'Too many authentication attempts. Please wait a moment and try again.';
     default:
-      return rawMessage || 'Unable to sign in with Google right now. Please try again.';
+      return rawMessage || 'Authentication request failed. Please try again.';
   }
 }
 
-export function mergeGoogleUserProfile(
-  fbUser: GoogleUserPayload,
+export function mergeFirebaseUserProfile(
+  fbUser: FirebaseAuthUserPayload,
   existingProfile: UserProfile | null,
   options?: {
+    fullNameOverride?: string;
+    dateOfBirth?: string;
+    phone?: string;
     preferredLanguage?: LanguageCode;
     timeZone?: string;
     nowIso?: string;
@@ -119,23 +135,27 @@ export function mergeGoogleUserProfile(
   const nowIso = options?.nowIso || new Date().toISOString();
   const normalizedEmail = (fbUser.email || existingProfile?.email || '').trim().toLowerCase();
   const emailHandle = normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : '';
-  const fallbackName = fbUser.displayName?.trim() || emailHandle || 'MediCare User';
+  const fallbackName =
+    options?.fullNameOverride?.trim() ||
+    existingProfile?.fullName?.trim() ||
+    fbUser.displayName?.trim() ||
+    emailHandle ||
+    'MediCare User';
 
   return {
     uid: fbUser.uid,
-    fullName: existingProfile?.fullName?.trim() || fallbackName,
+    fullName: fallbackName,
     email: normalizedEmail,
-    dateOfBirth: existingProfile?.dateOfBirth || '',
+    dateOfBirth: options?.dateOfBirth || existingProfile?.dateOfBirth || '',
     gender: existingProfile?.gender,
-    phone: existingProfile?.phone,
-    preferredLanguage: existingProfile?.preferredLanguage || options?.preferredLanguage || 'en',
-    timeZone: existingProfile?.timeZone || options?.timeZone || 'UTC',
+    phone: options?.phone?.trim() || existingProfile?.phone,
+    preferredLanguage: options?.preferredLanguage || existingProfile?.preferredLanguage || 'en',
+    timeZone: options?.timeZone || existingProfile?.timeZone || 'UTC',
     emergencyContactName: existingProfile?.emergencyContactName,
     emergencyContactPhone: existingProfile?.emergencyContactPhone,
     profileImage: existingProfile?.profileImage || fbUser.photoURL || undefined,
-    authProvider: 'google',
+    authProvider: fbUser.provider,
     onboardingCompleted: true,
-    isDemo: false,
     createdAt: existingProfile?.createdAt || nowIso,
     updatedAt: nowIso,
   };

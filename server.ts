@@ -24,6 +24,12 @@ function getGeminiClient() {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -108,27 +114,6 @@ async function startServer() {
         error: 'Unable to analyze insights right now. Please try again shortly.',
       });
     }
-  });
-
-  app.post('/api/contact', (req, res) => {
-    const { name, email, subject, message } = req.body ?? {};
-    if (
-      typeof name !== 'string' ||
-      !name.trim() ||
-      typeof email !== 'string' ||
-      !email.includes('@') ||
-      typeof subject !== 'string' ||
-      !subject.trim() ||
-      typeof message !== 'string' ||
-      message.trim().length < 5
-    ) {
-      return res.status(400).json({ error: 'Please complete all required fields with valid details.' });
-    }
-    return res.json({
-      received: true,
-      referenceId: `MC-${Date.now().toString(36).toUpperCase()}`,
-      receivedAt: new Date().toISOString(),
-    });
   });
 
   app.post('/api/caregiver/notify', (req, res) => {

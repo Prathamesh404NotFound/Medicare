@@ -19,12 +19,19 @@ import { useAuth } from '../../context/AuthContext';
 import { useMediCare } from '../../context/MediCareContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { LanguageSelector } from '../common/LanguageSelector';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 import { ReminderPopupModal } from './ReminderPopupModal';
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
-  const { user, isDemo, logout, updateProfile } = useAuth();
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useMediCare();
+  const { user, logout, updateProfile } = useAuth();
+  const {
+    notifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    requestBrowserNotificationPermission,
+    sendTestNotification,
+  } = useMediCare();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -84,21 +91,13 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="border-t border-[#E8EDF2] p-3 space-y-2 dark:border-slate-800">
-          {isDemo && (
-            <div className="rounded-lg border border-[#E8EDF2] bg-[#F7F9FC] px-3 py-2 text-[11px] text-[#4A5D70] dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
-              <p className="font-semibold text-[#172B3A] dark:text-slate-100">Demo Sandbox</p>
-              <p className="mt-0.5 leading-snug text-[#738294] dark:text-slate-400">
-                Sample data only. Create a personal workspace to save privately.
-              </p>
-            </div>
-          )}
           <button
             type="button"
             onClick={handleLogout}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-[#738294] hover:bg-red-50 hover:text-red-700 transition-colors dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{isDemo ? t('common.exitDemo') : t('nav.logout')}</span>
+            <span>{t('nav.logout')}</span>
           </button>
         </div>
       </aside>
@@ -144,14 +143,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 );
               })}
             </nav>
-            <div className="border-t border-[#E8EDF2] p-3 dark:border-slate-800">
+            <div className="border-t border-[#E8EDF2] p-3 space-y-2 dark:border-slate-800">
+              <PWAInstallButton variant="sidebar" label="Install Web App" />
               <button
                 type="button"
                 onClick={handleLogout}
                 className="flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
               >
                 <LogOut className="h-5 w-5 shrink-0" />
-                <span>{isDemo ? t('common.exitDemo') : t('nav.logout')}</span>
+                <span>{t('nav.logout')}</span>
               </button>
             </div>
           </aside>
@@ -182,18 +182,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               <span className="font-semibold text-[#172B3A] dark:text-slate-100">
                 {activeNav?.label || 'Console'}
               </span>
-              {isDemo && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono text-[11px] text-[#0D7377] dark:text-teal-400">
-                    Demo Mode
-                  </span>
-                </>
-              )}
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <PWAInstallButton variant="compact" label="Install App" />
+
             <Link
               to="/medicines/new"
               className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A5C5F] transition-colors whitespace-nowrap"
@@ -234,20 +228,47 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   aria-label="Notification Center"
                   className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-[#E8EDF2] bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-40"
                 >
-                  <div className="flex items-center justify-between pb-3 border-b border-[#E8EDF2] dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E8EDF2] dark:border-slate-800">
                     <h3 className="text-sm font-display font-semibold text-[#172B3A] dark:text-slate-100">
                       Notifications
                     </h3>
-                    {unreadCount > 0 && (
+                    <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={markAllNotificationsRead}
-                        className="text-xs font-medium text-[#0D7377] hover:underline dark:text-teal-400"
+                        onClick={() => void sendTestNotification()}
+                        className="text-xs font-medium text-[#4A5D70] hover:text-[#0D7377] dark:text-slate-300"
                       >
-                        Mark all read
+                        Test Alert
                       </button>
-                    )}
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllNotificationsRead}
+                          className="text-xs font-medium text-[#0D7377] hover:underline dark:text-teal-400"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {typeof Notification !== 'undefined' && Notification.permission !== 'granted' && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#DCE4EC] bg-[#F7F9FC] px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/70">
+                      <span className="text-[#4A5D70] dark:text-slate-300">
+                        {Notification.permission === 'denied'
+                          ? 'Browser alerts blocked in site settings'
+                          : 'Enable device notifications for due doses'}
+                      </span>
+                      {Notification.permission !== 'denied' && (
+                        <button
+                          type="button"
+                          onClick={() => void requestBrowserNotificationPermission()}
+                          className="shrink-0 rounded-md bg-[#0D7377] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0A5C5F]"
+                        >
+                          Enable
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-2 max-h-72 overflow-y-auto divide-y divide-[#E8EDF2] dark:divide-slate-800">
                     {notifications.length === 0 ? (
                       <p className="py-6 text-center text-xs text-[#738294]">
@@ -335,7 +356,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                       onClick={handleLogout}
                       className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
                     >
-                      {isDemo ? t('common.exitDemo') : t('nav.logout')}
+                      {t('nav.logout')}
                     </button>
                   </div>
                 </div>

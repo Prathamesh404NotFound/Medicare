@@ -1,20 +1,22 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
   AlertCircle,
-  ArrowRight,
+  BellRing,
   CheckCircle2,
   Eye,
   EyeOff,
+  FileText,
   Loader2,
-  Play,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { BrandLogo } from '../../components/common/BrandLogo';
+import { PWAInstallButton } from '../../components/common/PWAInstallButton';
 import { useAuth } from '../../context/AuthContext';
 import { evaluatePasswordStrength } from '../../utils/scheduling';
 import type { LanguageCode } from '../../types';
@@ -57,12 +59,11 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
   const {
     login,
     loginWithGoogle,
-    loginDemo,
+    authConfigured,
     register: registerAccount,
     requestPasswordReset,
   } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [showPwd, setShowPwd] = useState(false);
@@ -76,13 +77,6 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     setServerError(null);
     setResetMessage(null);
   }, [initialMode]);
-
-  useEffect(() => {
-    if (searchParams.get('autostart') === '1') {
-      loginDemo();
-      navigate('/dashboard', { replace: true });
-    }
-  }, [searchParams, loginDemo, navigate]);
 
   const loginForm = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -140,13 +134,13 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
 
   const handleReset = async (values: { email: string }) => {
     setServerError(null);
+    setResetMessage(null);
     const res = await requestPasswordReset(values.email);
+    if (!res.ok) {
+      setServerError(res.message);
+      return;
+    }
     setResetMessage(res.message);
-  };
-
-  const handleDemo = () => {
-    loginDemo();
-    navigate('/dashboard');
   };
 
   const handleGoogleSignIn = async () => {
@@ -174,7 +168,10 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
           {/* Left SaaS Workspace Summary Column */}
           <div className="flex flex-col justify-between border-b border-[#E8EDF2] bg-[#F7F9FC] p-7 lg:col-span-5 lg:border-b-0 lg:border-r lg:p-9 dark:border-slate-800 dark:bg-slate-950/60">
             <div>
-              <BrandLogo />
+              <div className="flex items-center justify-between gap-3">
+                <BrandLogo />
+                <PWAInstallButton variant="compact" label="Install App" />
+              </div>
               <p className="mt-6 text-xs font-medium text-[#738294] dark:text-slate-400">
                 Medication &amp; Adherence Workspace
               </p>
@@ -185,23 +182,47 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                 Manage daily schedules, audio reminders, prescription records, health vitals, and caregiver permissions in one private console.
               </p>
 
-              <div className="mt-7 border-t border-[#E8EDF2] pt-6 dark:border-slate-800">
-                <p className="text-xs font-semibold text-[#172B3A] dark:text-slate-200">
-                  Instant Sandbox Access
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-[#738294] dark:text-slate-400">
-                  Explore the full SaaS workspace with pre-loaded regimens, 14-day dose logs, vitals charts, and sample prescriptions.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleDemo}
-                  className="mt-4 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-[#0D7377] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0A5C5F] transition-colors whitespace-nowrap"
-                >
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                  <span>Enter Demo Workspace</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
+              <ul className="mt-7 space-y-4 border-t border-[#E8EDF2] pt-6 dark:border-slate-800">
+                <li className="flex items-start gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E6F4F6] text-[#0D7377] dark:bg-teal-950/60 dark:text-teal-400">
+                    <BellRing className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-[#172B3A] dark:text-slate-200">
+                      Schedules &amp; Audio Reminders
+                    </p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#738294] dark:text-slate-400">
+                      Track daily doses, snoozes, refill thresholds, and voice alerts in English, Hindi, or Marathi.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E6F4F6] text-[#0D7377] dark:bg-teal-950/60 dark:text-teal-400">
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-[#172B3A] dark:text-slate-200">
+                      Prescriptions, Vitals &amp; Reports
+                    </p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#738294] dark:text-slate-400">
+                      Store prescription documents, blood pressure and sugar logs, and export clinician-ready summaries.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E6F4F6] text-[#0D7377] dark:bg-teal-950/60 dark:text-teal-400">
+                    <Users className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-[#172B3A] dark:text-slate-200">
+                      Permission-Scoped Caregivers
+                    </p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#738294] dark:text-slate-400">
+                      Share adherence updates with trusted family members with instant revocation and audit logs.
+                    </p>
+                  </div>
+                </li>
+              </ul>
             </div>
 
             <div className="mt-8 flex items-start gap-2.5 border-t border-[#E8EDF2] pt-5 text-xs text-[#738294] dark:border-slate-800 dark:text-slate-400">
@@ -248,6 +269,18 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                 );
               })}
             </div>
+
+            {!authConfigured && (
+              <div
+                role="alert"
+                className="mt-5 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  Firebase Authentication environment variables are not configured. Set VITE_FIREBASE_* values in .env to enable sign-in.
+                </span>
+              </div>
+            )}
 
             {serverError && (
               <div
@@ -549,7 +582,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                 noValidate
               >
                 <p className="text-xs leading-relaxed text-[#738294] dark:text-slate-400">
-                  Enter your registered workspace email to prepare password reset instructions.
+                  Enter your registered workspace email to receive a password reset link.
                 </p>
 
                 {resetMessage && (
@@ -583,7 +616,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                   className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-[#172B3A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0F1E2A] disabled:opacity-60 dark:bg-[#0D7377] dark:hover:bg-[#0A5C5F]"
                 >
                   {resetForm.formState.isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>Send Reset Instructions</span>
+                  <span>Send Reset Link</span>
                 </button>
               </form>
             )}

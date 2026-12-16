@@ -17,6 +17,7 @@ import { AppLayout } from '../../components/layout/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import { useMediCare } from '../../context/MediCareContext';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { PWAInstallButton } from '../../components/common/PWAInstallButton';
 import { exportAccountBackupJson } from '../../utils/export';
 import { buildVoiceReminderText, playReminderTone, speakReminderText } from '../../utils/audioAndSpeech';
 import type { LanguageCode } from '../../types';
@@ -24,7 +25,7 @@ import type { LanguageCode } from '../../types';
 type SettingsTab = 'account' | 'reminders' | 'appearance';
 
 export function SettingsPage() {
-  const { user, isDemo, updateProfile, changePassword, logout, deleteAccount } = useAuth();
+  const { user, updateProfile, changePassword, logout, deleteAccount } = useAuth();
   const {
     medicines,
     doses,
@@ -34,6 +35,7 @@ export function SettingsPage() {
     settings,
     updateSettings,
     requestBrowserNotificationPermission,
+    sendTestNotification,
     triggerReminderModal,
     pushToast,
   } = useMediCare();
@@ -66,6 +68,15 @@ export function SettingsPage() {
   const [phone, setPhone] = useState(user?.phone || '');
   const [language, setLanguage] = useState<LanguageCode>(user?.preferredLanguage || 'en');
   const [timeZone, setTimeZone] = useState(user?.timeZone || 'UTC');
+
+  useEffect(() => {
+    if (!user) return;
+    setFullName(user.fullName || '');
+    setDob(user.dateOfBirth || '');
+    setPhone(user.phone || '');
+    setLanguage(user.preferredLanguage || 'en');
+    setTimeZone(user.timeZone || 'UTC');
+  }, [user]);
 
   const [currPwd, setCurrPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -130,9 +141,9 @@ export function SettingsPage() {
   };
 
   const handlePreviewVoice = () => {
-    const sampleMed = medicines[0]?.medicineName || 'Vitamin D';
-    const sampleDose = medicines[0] ? `${medicines[0].dosage} ${medicines[0].dosageUnit}` : '1 capsule';
-    const text = buildVoiceReminderText(sampleMed, sampleDose, settings.voiceLanguage);
+    const previewMed = medicines[0]?.medicineName || 'Vitamin D';
+    const previewDose = medicines[0] ? `${medicines[0].dosage} ${medicines[0].dosageUnit}` : '1 capsule';
+    const text = buildVoiceReminderText(previewMed, previewDose, settings.voiceLanguage);
     const ok = speakReminderText(text, settings.voiceLanguage);
     if (!ok) {
       pushToast({
@@ -288,7 +299,7 @@ export function SettingsPage() {
                 Security &amp; Session
               </h2>
 
-              {!isDemo && user?.authProvider === 'google' && (
+              {user?.authProvider === 'google' ? (
                 <div className="rounded-lg border border-[#E8EDF2] bg-[#F7F9FC] p-4 text-xs text-[#4A5D70] dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
                   <p className="font-semibold text-[#172B3A] dark:text-slate-100">
                     Signed in with Google (Gmail)
@@ -297,9 +308,7 @@ export function SettingsPage() {
                     Authenticated as <strong className="text-[#172B3A] dark:text-slate-100">{user.email}</strong>. Password and 2-step verification are managed through your Google Account.
                   </p>
                 </div>
-              )}
-
-              {!isDemo && user?.authProvider !== 'google' && (
+              ) : (
                 <form onSubmit={handlePasswordChange} className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                   <div>
                     <label htmlFor="sec-curr" className="block text-xs font-medium text-[#738294]">
@@ -349,7 +358,7 @@ export function SettingsPage() {
                   className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-[#E8EDF2] px-4 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
                 >
                   <LogOut className="h-4 w-4" />
-                  <span>{isDemo ? 'Exit Demo Mode' : 'Log Out'}</span>
+                  <span>Log Out</span>
                 </button>
 
                 <button
@@ -409,23 +418,33 @@ export function SettingsPage() {
                   />
                 </label>
 
-                <div className="flex items-center justify-between gap-4 border-t border-[#E8EDF2] pt-4 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E8EDF2] pt-4 dark:border-slate-800">
                   <div>
                     <p className="text-sm font-medium text-[#172B3A] dark:text-slate-200">
-                      Browser Desktop Notifications
+                      Browser &amp; App Notifications
                     </p>
                     <p className="text-xs text-[#738294]">
                       Permission status: <strong className="capitalize">{permissionStatus}</strong>
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={requestBrowserNotificationPermission}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E8EDF2] bg-[#F7F9FC] px-3 py-1.5 text-xs font-semibold text-[#172B3A] hover:border-[#0D7377] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <Bell className="h-3.5 w-3.5" />
-                    <span>{permissionStatus === 'granted' ? 'Enabled' : 'Request Permission'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void sendTestNotification()}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E8EDF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#172B3A] hover:border-[#0D7377] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <BellRing className="h-3.5 w-3.5" />
+                      <span>Test Notification</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void requestBrowserNotificationPermission()}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A5C5F]"
+                    >
+                      <Bell className="h-3.5 w-3.5" />
+                      <span>{permissionStatus === 'granted' ? 'Notifications Enabled' : 'Enable Notifications'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 border-t border-[#E8EDF2] pt-4 sm:grid-cols-2 dark:border-slate-800">
@@ -648,7 +667,7 @@ export function SettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="font-display text-base font-semibold text-[#172B3A] dark:text-slate-100">
-                    Data Portability &amp; Backup
+                    Web App Installation &amp; Backup
                   </h2>
                   <p className="mt-1 text-xs text-[#738294]">
                     {caregivers.filter((c) => c.status === 'active').length} active caregivers ·{' '}
@@ -656,6 +675,7 @@ export function SettingsPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <PWAInstallButton variant="compact" label="Install Web App" />
                   <Link
                     to="/caregivers"
                     className="rounded-lg border border-[#E8EDF2] px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"

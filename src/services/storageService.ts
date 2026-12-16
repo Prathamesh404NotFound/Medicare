@@ -2,7 +2,6 @@ import type {
   AppNotification,
   CaregiverAccess,
   CaregiverAuditEntry,
-  ContactSubmission,
   DoseRecord,
   EmergencyContact,
   HealthRecord,
@@ -12,17 +11,7 @@ import type {
   UserSettings,
 } from '../types';
 
-const ACCOUNTS_KEY = 'medicare_accounts_v1';
-const GOOGLE_PROFILES_KEY = 'medicare_google_profiles_v1';
-const SESSION_KEY = 'medicare_active_session_v1';
-const CONTACT_SUBMISSIONS_KEY = 'medicare_contact_submissions_v1';
-
-export interface StoredAuthAccount {
-  uid: string;
-  email: string;
-  passwordHash: string;
-  profile: UserProfile;
-}
+const PROFILES_KEY = 'medicare_user_profiles_v1';
 
 export interface UserWorkspaceData {
   medicines: Medicine[];
@@ -40,7 +29,7 @@ export function createDefaultSettings(userId: string): UserSettings {
   return {
     userId,
     remindersEnabled: true,
-    browserNotificationsEnabled: false,
+    browserNotificationsEnabled: true,
     soundEnabled: true,
     soundTone: 'gentle_chime',
     voiceRemindersEnabled: false,
@@ -68,22 +57,9 @@ export function createEmptyWorkspace(userId: string): UserWorkspaceData {
   };
 }
 
-export function loadAccounts(): StoredAuthAccount[] {
+export function loadUserProfile(uid: string): UserProfile | null {
   try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
-    return raw ? (JSON.parse(raw) as StoredAuthAccount[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveAccounts(accounts: StoredAuthAccount[]): void {
-  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-}
-
-export function loadGoogleProfile(uid: string): UserProfile | null {
-  try {
-    const raw = localStorage.getItem(GOOGLE_PROFILES_KEY);
+    const raw = localStorage.getItem(PROFILES_KEY);
     if (!raw) return null;
     const map = JSON.parse(raw) as Record<string, UserProfile>;
     return map[uid] || null;
@@ -92,59 +68,26 @@ export function loadGoogleProfile(uid: string): UserProfile | null {
   }
 }
 
-export function saveGoogleProfile(profile: UserProfile): void {
+export function saveUserProfile(profile: UserProfile): void {
   try {
-    const raw = localStorage.getItem(GOOGLE_PROFILES_KEY);
+    const raw = localStorage.getItem(PROFILES_KEY);
     const map = raw ? (JSON.parse(raw) as Record<string, UserProfile>) : {};
     map[profile.uid] = profile;
-    localStorage.setItem(GOOGLE_PROFILES_KEY, JSON.stringify(map));
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(map));
   } catch (err) {
-    console.warn('Unable to save Google profile:', err);
+    console.warn('Unable to save user profile metadata:', err);
   }
 }
 
-export function deleteGoogleProfile(uid: string): void {
+export function deleteUserProfile(uid: string): void {
   try {
-    const raw = localStorage.getItem(GOOGLE_PROFILES_KEY);
+    const raw = localStorage.getItem(PROFILES_KEY);
     if (!raw) return;
     const map = JSON.parse(raw) as Record<string, UserProfile>;
     delete map[uid];
-    localStorage.setItem(GOOGLE_PROFILES_KEY, JSON.stringify(map));
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(map));
   } catch {
     // ignore
-  }
-}
-
-export interface ActiveSession {
-  uid: string;
-  isDemo: boolean;
-  rememberMe: boolean;
-  authProvider?: 'local' | 'google';
-}
-
-export function loadActiveSession(): ActiveSession | null {
-  try {
-    const fromSession = sessionStorage.getItem(SESSION_KEY);
-    if (fromSession) return JSON.parse(fromSession) as ActiveSession;
-    const fromLocal = localStorage.getItem(SESSION_KEY);
-    return fromLocal ? (JSON.parse(fromLocal) as ActiveSession) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveActiveSession(session: ActiveSession | null): void {
-  if (!session) {
-    localStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem(SESSION_KEY);
-    return;
-  }
-  if (session.rememberMe) {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    sessionStorage.removeItem(SESSION_KEY);
-  } else {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    localStorage.removeItem(SESSION_KEY);
   }
 }
 
@@ -171,18 +114,4 @@ export function saveWorkspaceData(uid: string, data: UserWorkspaceData): void {
 
 export function deleteWorkspaceData(uid: string): void {
   localStorage.removeItem(workspaceKey(uid));
-}
-
-export function loadContactSubmissions(): ContactSubmission[] {
-  try {
-    const raw = localStorage.getItem(CONTACT_SUBMISSIONS_KEY);
-    return raw ? (JSON.parse(raw) as ContactSubmission[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveContactSubmission(entry: ContactSubmission): void {
-  const existing = loadContactSubmissions();
-  localStorage.setItem(CONTACT_SUBMISSIONS_KEY, JSON.stringify([entry, ...existing].slice(0, 25)));
 }

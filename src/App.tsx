@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { MediCareProvider } from './context/MediCareContext';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastContainer } from './components/common/ToastContainer';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 
 import { AuthPage } from './pages/Auth/AuthPage';
 import { DashboardPage } from './pages/Dashboard/DashboardPage';
@@ -195,6 +196,7 @@ export default function App() {
           <BrowserRouter>
             <AppRoutes />
             <ToastContainer />
+            <OfflineIndicator />
           </BrowserRouter>
         </MediCareProvider>
       </AuthProvider>

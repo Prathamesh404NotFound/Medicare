@@ -67,7 +67,7 @@ export function DashboardPage() {
         ? t('dashboard.greetingAfternoon')
         : t('dashboard.greetingEvening');
 
-  const firstName = user?.fullName.replace(' (Demo)', '').split(' ')[0] || 'User';
+  const firstName = user?.fullName.split(' ')[0] || 'User';
 
   const todayDoses = useMemo(() => {
     return doses

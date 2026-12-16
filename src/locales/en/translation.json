@@ -35,8 +35,6 @@
     "back": "Back",
     "next": "Next",
     "submit": "Submit",
-    "demoBanner": "Demo Mode Active — Sample fictional records are shown for exploration only, not medical recommendations.",
-    "exitDemo": "Exit Demo",
     "medicalDisclaimer": "MediCare is a medication scheduling and personal record-keeping tool. It does not provide medical advice, diagnoses, or dosage recommendations. Always consult a qualified healthcare professional."
   },
   "auth": {
@@ -57,7 +55,6 @@
     "signIn": "Sign In",
     "continueWithGoogle": "Continue with Google (Gmail)",
     "orContinueWithEmail": "or continue with email",
-    "tryDemo": "Try Demo Mode",
     "registerButton": "Create Account",
     "consentText": "I accept the Terms of Service and Privacy Policy, and understand MediCare does not replace professional medical advice."
   },

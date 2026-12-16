@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildFirebaseConfigFromEnv,
   mapFirebaseAuthError,
-  mergeGoogleUserProfile,
+  mergeFirebaseUserProfile,
 } from './firebaseAuthHelpers';
 import type { UserProfile } from '../types';
 
@@ -34,11 +34,8 @@ test('buildFirebaseConfigFromEnv requires core Firebase web config fields', () =
   assert.equal(valid.options?.measurementId, 'G-632P7DW124');
 });
 
-test('mapFirebaseAuthError translates common Google sign-in failures clearly', () => {
-  assert.match(
-    mapFirebaseAuthError({ code: 'auth/popup-closed-by-user' }),
-    /cancelled/i,
-  );
+test('mapFirebaseAuthError translates Google and email/password auth failures clearly', () => {
+  assert.match(mapFirebaseAuthError({ code: 'auth/popup-closed-by-user' }), /cancelled/i);
   assert.match(
     mapFirebaseAuthError({ code: 'auth/unauthorized-domain' }, 'localhost'),
     /Authorized domains/i,
@@ -49,7 +46,19 @@ test('mapFirebaseAuthError translates common Google sign-in failures clearly', (
   );
   assert.match(
     mapFirebaseAuthError({ code: 'auth/operation-not-allowed' }),
-    /Enable the Google provider/i,
+    /Sign-in method/i,
+  );
+  assert.match(
+    mapFirebaseAuthError({ code: 'auth/invalid-credential' }),
+    /Invalid email or password/i,
+  );
+  assert.match(
+    mapFirebaseAuthError({ code: 'auth/email-already-in-use' }),
+    /already exists/i,
+  );
+  assert.match(
+    mapFirebaseAuthError({ code: 'auth/weak-password' }),
+    /at least 8 characters/i,
   );
   assert.match(
     mapFirebaseAuthError({ message: 'Firebase: Error (auth/popup-blocked).' }),
@@ -57,40 +66,42 @@ test('mapFirebaseAuthError translates common Google sign-in failures clearly', (
   );
 });
 
-test('mergeGoogleUserProfile creates new Google profile and preserves existing edits on re-login', () => {
-  const created = mergeGoogleUserProfile(
+test('mergeFirebaseUserProfile creates and preserves Google and email profiles', () => {
+  const createdGoogle = mergeFirebaseUserProfile(
     {
       uid: 'fb-uid-1',
       email: 'Patient.One@Gmail.com ',
       displayName: 'Patient One',
       photoURL: 'https://example.com/avatar.png',
+      provider: 'google',
     },
     null,
     { preferredLanguage: 'hi', timeZone: 'Asia/Kolkata', nowIso: '2026-01-01T00:00:00.000Z' },
   );
 
-  assert.equal(created.uid, 'fb-uid-1');
-  assert.equal(created.email, 'patient.one@gmail.com');
-  assert.equal(created.fullName, 'Patient One');
-  assert.equal(created.profileImage, 'https://example.com/avatar.png');
-  assert.equal(created.preferredLanguage, 'hi');
-  assert.equal(created.timeZone, 'Asia/Kolkata');
-  assert.equal(created.authProvider, 'google');
+  assert.equal(createdGoogle.uid, 'fb-uid-1');
+  assert.equal(createdGoogle.email, 'patient.one@gmail.com');
+  assert.equal(createdGoogle.fullName, 'Patient One');
+  assert.equal(createdGoogle.profileImage, 'https://example.com/avatar.png');
+  assert.equal(createdGoogle.preferredLanguage, 'hi');
+  assert.equal(createdGoogle.timeZone, 'Asia/Kolkata');
+  assert.equal(createdGoogle.authProvider, 'google');
 
   const existing: UserProfile = {
-    ...created,
+    ...createdGoogle,
     fullName: 'Custom Edited Name',
     dateOfBirth: '1992-05-14',
     phone: '+91 9876543210',
     preferredLanguage: 'mr',
   };
 
-  const merged = mergeGoogleUserProfile(
+  const merged = mergeFirebaseUserProfile(
     {
       uid: 'fb-uid-1',
       email: 'patient.one@gmail.com',
       displayName: 'Google Display Name',
       photoURL: 'https://example.com/new.png',
+      provider: 'google',
     },
     existing,
     { nowIso: '2026-02-01T00:00:00.000Z' },
@@ -102,4 +113,24 @@ test('mergeGoogleUserProfile creates new Google profile and preserves existing e
   assert.equal(merged.preferredLanguage, 'mr');
   assert.equal(merged.createdAt, '2026-01-01T00:00:00.000Z');
   assert.equal(merged.updatedAt, '2026-02-01T00:00:00.000Z');
+
+  const createdPassword = mergeFirebaseUserProfile(
+    {
+      uid: 'fb-uid-2',
+      email: 'user@domain.com',
+      displayName: null,
+      photoURL: null,
+      provider: 'password',
+    },
+    null,
+    {
+      fullNameOverride: 'Aarav Kulkarni',
+      dateOfBirth: '1988-09-10',
+      preferredLanguage: 'en',
+      timeZone: 'Asia/Kolkata',
+    },
+  );
+  assert.equal(createdPassword.authProvider, 'password');
+  assert.equal(createdPassword.fullName, 'Aarav Kulkarni');
+  assert.equal(createdPassword.dateOfBirth, '1988-09-10');
 });

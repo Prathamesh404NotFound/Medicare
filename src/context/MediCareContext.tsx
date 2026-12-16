@@ -28,6 +28,12 @@ import {
 } from '../utils/scheduling';
 import { generateId } from '../utils/crypto';
 import { buildVoiceReminderText, playReminderTone, speakReminderText } from '../utils/audioAndSpeech';
+import {
+  buildDoseNotificationPayload,
+  buildMissedDoseNotificationPayload,
+  collectInventoryNotifications,
+  dispatchSystemNotification,
+} from '../utils/notificationService';
 
 export interface ToastMessage {
   id: string;
@@ -83,6 +89,7 @@ interface MediCareContextValue {
   markAllNotificationsRead: () => void;
   updateSettings: (patch: Partial<UserSettings>) => void;
   requestBrowserNotificationPermission: () => Promise<NotificationPermission | 'unsupported'>;
+  sendTestNotification: () => Promise<void>;
 }
 
 const MediCareContext = createContext<MediCareContextValue | null>(null);
@@ -148,9 +155,35 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       loaded.settings.missedGracePeriodMinutes,
     );
 
+    const startupNotifications: AppNotification[] = [];
+    for (const d of evaluated.newlyDue) {
+      if (!notifiedDoseIdsRef.current.has(d.doseRecordId)) {
+        notifiedDoseIdsRef.current.add(d.doseRecordId);
+        startupNotifications.push({
+          notificationId: generateId('ntf'),
+          userId: user.uid,
+          title: `${d.medicineName} is due`,
+          message: `${d.dosageSummary} scheduled for ${d.scheduledTime}.`,
+          type: 'reminder',
+          read: false,
+          doseRecordId: d.doseRecordId,
+          medicineId: d.medicineId,
+          createdAt: nowIso,
+        });
+      }
+    }
+    const inventoryNotifs = collectInventoryNotifications(
+      loaded.medicines,
+      [...startupNotifications, ...loaded.notifications],
+      todayStr,
+      user.uid,
+      nowIso,
+    );
+
     const hydrated: UserWorkspaceData = {
       ...loaded,
       doses: evaluated.updatedDoses,
+      notifications: [...startupNotifications, ...inventoryNotifs, ...loaded.notifications].slice(0, 60),
     };
     saveWorkspaceData(user.uid, hydrated);
     setWorkspace(hydrated);
@@ -222,36 +255,37 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         );
         speakReminderText(msg, currentSettings.voiceLanguage || user?.preferredLanguage || 'en');
       }
-      if (
-        currentSettings.browserNotificationsEnabled &&
-        typeof Notification !== 'undefined' &&
-        Notification.permission === 'granted'
-      ) {
-        try {
-          new Notification(`MediCare Reminder: ${dose.medicineName}`, {
-            body: `${dose.dosageSummary} · Scheduled for ${dose.scheduledTime}`,
-          });
-        } catch {
-          // ignore browser notification failures
-        }
+      if (currentSettings.browserNotificationsEnabled) {
+        void dispatchSystemNotification(buildDoseNotificationPayload(dose));
       }
     },
     [user?.preferredLanguage],
   );
 
-  // Foreground reminder check loop (every 30s) while application is open
+  // Foreground reminder + inventory check loop (immediate + every 15s + tab focus)
   useEffect(() => {
     if (!user || !workspace) return;
-    const timer = setInterval(() => {
-      const nowIso = new Date().toISOString();
+
+    const runCheck = () => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const todayStr = formatDateInTimeZone(now, user.timeZone);
       const { updatedDoses, newlyDue, newlyMissed } = evaluateDueAndMissedDoses(
         workspace.doses,
         nowIso,
         workspace.settings.missedGracePeriodMinutes,
       );
 
-      if (newlyDue.length > 0 || newlyMissed.length > 0) {
-        const newNotifs: AppNotification[] = [];
+      const inventoryNotifs = collectInventoryNotifications(
+        workspace.medicines,
+        workspace.notifications,
+        todayStr,
+        user.uid,
+        nowIso,
+      );
+
+      if (newlyDue.length > 0 || newlyMissed.length > 0 || inventoryNotifs.length > 0) {
+        const newNotifs: AppNotification[] = [...inventoryNotifs];
         for (const d of newlyDue) {
           if (!notifiedDoseIdsRef.current.has(d.doseRecordId)) {
             notifiedDoseIdsRef.current.add(d.doseRecordId);
@@ -280,22 +314,36 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             medicineId: d.medicineId,
             createdAt: nowIso,
           });
+          if (workspace.settings.browserNotificationsEnabled) {
+            void dispatchSystemNotification(buildMissedDoseNotificationPayload(d));
+          }
           void notifyCaregiversOfMissedDose(d, workspace);
         }
 
-        persistWorkspace((prev) => ({
-          ...prev,
-          doses: updatedDoses,
-          notifications: [...newNotifs, ...prev.notifications].slice(0, 60),
-        }));
+        if (newlyDue.length > 0 || newlyMissed.length > 0 || newNotifs.length > 0) {
+          persistWorkspace((prev) => ({
+            ...prev,
+            doses: updatedDoses,
+            notifications: [...newNotifs, ...prev.notifications].slice(0, 60),
+          }));
+        }
 
         if (newlyDue.length > 0 && workspace.settings.remindersEnabled) {
           setActiveReminderDoseId(newlyDue[0].doseRecordId);
           triggerSoundAndVoice(newlyDue[0], workspace.settings);
         }
       }
-    }, 30000);
-    return () => clearInterval(timer);
+    };
+
+    const timer = setInterval(runCheck, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') runCheck();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [user, workspace, persistWorkspace, notifyCaregiversOfMissedDose, triggerSoundAndVoice]);
 
   const addMedicine = useCallback(
@@ -863,13 +911,21 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       const permission = await Notification.requestPermission();
       if (permission === 'granted') {
         updateSettings({ browserNotificationsEnabled: true });
-        pushToast({ type: 'success', title: 'Browser notifications enabled' });
+        await dispatchSystemNotification({
+          title: 'MediCare Notifications Active',
+          body: 'You will receive medication reminders and missed-dose alerts here.',
+          tag: 'medicare-permission-enabled',
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          requireInteraction: false,
+        });
+        pushToast({ type: 'success', title: 'Browser & app notifications enabled' });
       } else {
         updateSettings({ browserNotificationsEnabled: false });
         pushToast({
           type: 'warning',
           title: 'Notification permission not granted',
-          description: 'In-app reminders will continue to work while MediCare is open.',
+          description: 'Allow notifications in browser site settings to receive desktop/mobile alerts.',
         });
       }
       return permission;
@@ -877,6 +933,62 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       return 'denied' as const;
     }
   }, [updateSettings, pushToast]);
+
+  const sendTestNotification = useCallback(async () => {
+    if (!user) return;
+    const nowIso = new Date().toISOString();
+    const currentSettings = workspace?.settings;
+
+    if (currentSettings?.soundEnabled) {
+      playReminderTone(currentSettings.soundTone);
+    }
+
+    let granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    if (!granted && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      const perm = await Notification.requestPermission().catch(() => 'denied');
+      granted = perm === 'granted';
+      if (granted) {
+        updateSettings({ browserNotificationsEnabled: true });
+      }
+    }
+
+    const dispatched = granted
+      ? await dispatchSystemNotification({
+          title: 'MediCare Test Reminder',
+          body: 'Notification alerts and reminder chimes are active on this device.',
+          tag: `medicare-test-${Date.now()}`,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          requireInteraction: false,
+        })
+      : false;
+
+    persistWorkspace((prev) => ({
+      ...prev,
+      notifications: [
+        {
+          notificationId: generateId('ntf'),
+          userId: user.uid,
+          title: 'Test notification triggered',
+          message: dispatched
+            ? 'System notification and in-app alert center are working.'
+            : 'In-app notification logged. Enable browser permission for desktop/device banners.',
+          type: 'system' as const,
+          read: false,
+          createdAt: nowIso,
+        },
+        ...prev.notifications,
+      ].slice(0, 60),
+    }));
+
+    pushToast({
+      type: dispatched ? 'success' : 'info',
+      title: dispatched ? 'Test notification sent' : 'In-app test notification logged',
+      description: dispatched
+        ? 'Check your desktop or device notification tray.'
+        : 'Allow browser notification permission to see OS-level banners.',
+    });
+  }, [user, workspace?.settings, updateSettings, persistWorkspace, pushToast]);
 
   const activeReminderDose = useMemo(() => {
     if (!activeReminderDoseId || !workspace) return null;
@@ -932,6 +1044,7 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         markAllNotificationsRead,
         updateSettings,
         requestBrowserNotificationPermission,
+        sendTestNotification,
       }}
     >
       {children}
