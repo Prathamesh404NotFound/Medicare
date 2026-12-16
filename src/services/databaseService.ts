@@ -29,6 +29,7 @@ import {
   uploadString,
 } from 'firebase/storage';
 import {
+  activeFirebaseDatabaseMode,
   firebaseAuth,
   firebaseStorage,
   firestoreDb,
@@ -41,7 +42,10 @@ import {
 } from './storageService';
 import {
   classifyFirebaseDbError,
+  FIRESTORE_MAX_INLINE_PRESCRIPTION_BYTES,
+  normalizeWorkspaceRecords,
   recordMapToList,
+  RTDB_MAX_INLINE_PRESCRIPTION_BYTES,
   sanitizePrescriptionForDb,
   stripUndefinedDeep,
 } from '../utils/databaseHelpers';
@@ -107,7 +111,7 @@ type SyncListener = (state: DatabaseSyncState) => void;
 const syncListeners = new Set<SyncListener>();
 
 let syncState: DatabaseSyncState = {
-  backend: firestoreDb ? 'firestore' : realtimeDb ? 'rtdb' : 'local',
+  backend: activeFirebaseDatabaseMode,
   status: 'idle',
 };
 
@@ -185,17 +189,20 @@ function recordDbFailure(
   }
 
   if (kind === 'permission-denied') {
-    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    const label = syncState.backend === 'rtdb' ? 'Realtime Database' : 'Firestore';
+    console.error(`${label} Error: `, JSON.stringify(errInfo));
     notifySyncState({
       status: 'permission-denied',
       errorMessage:
-        'Database access denied by security rules. Deploy firestore.rules (or database.rules.json) in Firebase Console.',
+        syncState.backend === 'rtdb'
+          ? 'Firebase Realtime Database denied access (permission_denied). Publish database.rules.json in Firebase Console -> Realtime Database -> Rules.'
+          : 'Database access denied by security rules. Deploy firestore.rules (or database.rules.json) in Firebase Console.',
     });
     return 'handled';
   }
 
   if (kind === 'quota-exceeded') {
-    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    console.error('Database Error: ', JSON.stringify(errInfo));
     notifySyncState({
       status: 'quota-exceeded',
       errorMessage: 'Firebase database daily quota exceeded. Changes remain cached locally.',
@@ -227,22 +234,36 @@ function markSynced(): void {
   });
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 export async function testFirestoreConnection(): Promise<void> {
-  if (connectionTested || !firestoreDb) return;
+  if (connectionTested || syncState.backend !== 'firestore' || !firestoreDb) return;
   connectionTested = true;
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
   } catch (error) {
     const kind = classifyFirebaseDbError(error);
     if (kind === 'firestore-uninitialized' && realtimeDb) {
-      notifySyncState({ backend: 'rtdb', status: 'idle' });
+      notifySyncState({ backend: 'rtdb', status: 'idle', errorMessage: undefined });
       return;
     }
     if (kind === 'offline') {
       console.error('Please check your Firebase configuration or internet connection.');
       notifySyncState({ status: 'offline' });
     }
-    // Note: permission-denied on test/connection confirms Firestore is online & enforcing rules.
   }
 }
 
@@ -278,11 +299,16 @@ export async function loadCloudUserProfile(uid: string): Promise<UserProfile | n
   return null;
 }
 
-export async function saveCloudUserProfile(profile: UserProfile): Promise<void> {
+export async function saveCloudUserProfile(profile: UserProfile): Promise<boolean> {
   const uid = profile.uid;
-  if (!uid) return;
+  if (!uid) return false;
 
-  const cleanProfile = stripUndefinedDeep({ ...profile });
+  const cleanProfile = stripUndefinedDeep({
+    ...profile,
+    uid,
+    fullName: profile.fullName?.trim() || 'MediCare User',
+    email: profile.email?.trim() || '',
+  });
   if (cleanProfile.profileImage && cleanProfile.profileImage.length > 240_000) {
     delete cleanProfile.profileImage;
   }
@@ -292,10 +318,10 @@ export async function saveCloudUserProfile(profile: UserProfile): Promise<void> 
     try {
       await setDoc(doc(firestoreDb, 'users', uid), cleanProfile, { merge: true });
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -303,10 +329,14 @@ export async function saveCloudUserProfile(profile: UserProfile): Promise<void> 
     try {
       await rtdbSet(rtdbRef(realtimeDb, `users/${uid}/profile`), cleanProfile);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/profile`);
+      return false;
     }
   }
+
+  return false;
 }
 
 // ---------- Workspace Load & Live Sync ----------
@@ -317,7 +347,7 @@ interface LoadWorkspaceResult {
 }
 
 function buildWorkspaceFromRtdbSnapshot(uid: string, raw: Record<string, unknown> | null): LoadWorkspaceResult {
-  if (!raw) {
+  if (!raw || typeof raw !== 'object') {
     return { workspace: createEmptyWorkspace(uid), existsInCloud: false };
   }
 
@@ -351,11 +381,12 @@ function buildWorkspaceFromRtdbSnapshot(uid: string, raw: Record<string, unknown
     healthRecords.length > 0 ||
     emergencyContacts.length > 0 ||
     caregivers.length > 0 ||
+    caregiverAudit.length > 0 ||
     notifications.length > 0;
 
   return {
     existsInCloud: hasCloudContent,
-    workspace: {
+    workspace: normalizeWorkspaceRecords(uid, {
       medicines,
       doses,
       prescriptions,
@@ -365,7 +396,7 @@ function buildWorkspaceFromRtdbSnapshot(uid: string, raw: Record<string, unknown
       caregiverAudit,
       notifications,
       settings,
-    },
+    }),
   };
 }
 
@@ -440,7 +471,7 @@ export async function loadCloudWorkspace(uid: string): Promise<LoadWorkspaceResu
       markSynced();
       return {
         existsInCloud,
-        workspace: {
+        workspace: normalizeWorkspaceRecords(uid, {
           medicines,
           doses,
           prescriptions,
@@ -450,7 +481,7 @@ export async function loadCloudWorkspace(uid: string): Promise<LoadWorkspaceResu
           caregiverAudit,
           notifications,
           settings,
-        },
+        }),
       };
     } catch (error) {
       const res = recordDbFailure(error, OperationType.LIST, basePath);
@@ -492,7 +523,7 @@ export function subscribeCloudWorkspace(
         doc(db, 'users', uid, 'settings', 'preferences'),
         (snap) => {
           if (snap.exists()) {
-            onPatch({ settings: snap.data() as UserSettings });
+            onPatch({ settings: { ...(snap.data() as UserSettings), userId: uid } });
             markSynced();
           }
         },
@@ -638,21 +669,97 @@ export function subscribeCloudWorkspace(
   return () => {};
 }
 
-// ---------- Targeted Mutations ----------
+// ---------- Bulk & Targeted Mutations ----------
 
-export async function syncSettingsToDb(uid: string, settings: UserSettings): Promise<void> {
-  if (!uid) return;
-  const clean = stripUndefinedDeep(settings);
+export async function syncEntireWorkspaceToDb(
+  uid: string,
+  workspace: UserWorkspaceData,
+): Promise<boolean> {
+  if (!uid) return false;
+  const normalized = normalizeWorkspaceRecords(uid, workspace);
+
+  if (syncState.backend === 'rtdb' && realtimeDb) {
+    try {
+      const updates: Record<string, unknown> = {
+        settings: stripUndefinedDeep({ ...normalized.settings, userId: uid }),
+      };
+      for (const med of normalized.medicines) {
+        updates[`medicines/${med.medicineId}`] = stripUndefinedDeep(med);
+      }
+      for (const dose of normalized.doses) {
+        updates[`doses/${dose.doseRecordId}`] = stripUndefinedDeep(dose);
+      }
+      for (const rx of normalized.prescriptions) {
+        updates[`prescriptions/${rx.prescriptionId}`] = sanitizePrescriptionForDb(
+          rx,
+          RTDB_MAX_INLINE_PRESCRIPTION_BYTES,
+        );
+      }
+      for (const hr of normalized.healthRecords) {
+        updates[`healthRecords/${hr.recordId}`] = stripUndefinedDeep(hr);
+      }
+      for (const ec of normalized.emergencyContacts) {
+        updates[`emergencyContacts/${ec.contactId}`] = stripUndefinedDeep(ec);
+      }
+      for (const cg of normalized.caregivers) {
+        updates[`caregivers/${cg.caregiverId}`] = stripUndefinedDeep(cg);
+      }
+      for (const aud of normalized.caregiverAudit) {
+        updates[`caregiverAudit/${aud.auditId}`] = stripUndefinedDeep(aud);
+      }
+      for (const n of normalized.notifications) {
+        updates[`notifications/${n.notificationId}`] = stripUndefinedDeep(n);
+      }
+
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
+      markSynced();
+      return true;
+    } catch (error) {
+      recordDbFailure(error, OperationType.WRITE, `users/${uid}`);
+      return false;
+    }
+  }
+
+  // Firestore fallback
+  await syncSettingsToDb(uid, normalized.settings);
+  for (const med of normalized.medicines) {
+    await upsertSubcollectionDoc(uid, 'medicines', med.medicineId, med);
+  }
+  await syncDosesAndNotificationsToDb(uid, normalized.doses, normalized.notifications);
+  for (const rx of normalized.prescriptions) {
+    await upsertSubcollectionDoc(
+      uid,
+      'prescriptions',
+      rx.prescriptionId,
+      sanitizePrescriptionForDb(rx, FIRESTORE_MAX_INLINE_PRESCRIPTION_BYTES),
+    );
+  }
+  for (const hr of normalized.healthRecords) {
+    await upsertSubcollectionDoc(uid, 'healthRecords', hr.recordId, hr);
+  }
+  await syncEmergencyContactsToDb(uid, normalized.emergencyContacts);
+  for (const cg of normalized.caregivers) {
+    await syncCaregiverAndAuditToDb(uid, cg);
+  }
+  for (const aud of normalized.caregiverAudit) {
+    await upsertSubcollectionDoc(uid, 'caregiverAudit', aud.auditId, aud);
+  }
+  return getDatabaseSyncState().status === 'synced';
+}
+
+export async function syncSettingsToDb(uid: string, settings: UserSettings): Promise<boolean> {
+  if (!uid) return false;
+  const clean = stripUndefinedDeep({ ...settings, userId: uid });
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const path = `users/${uid}/settings/preferences`;
     try {
       await setDoc(doc(firestoreDb, 'users', uid, 'settings', 'preferences'), clean);
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -660,10 +767,14 @@ export async function syncSettingsToDb(uid: string, settings: UserSettings): Pro
     try {
       await rtdbSet(rtdbRef(realtimeDb, `users/${uid}/settings`), clean);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/settings`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function syncMedicineAndDosesToDb(
@@ -671,8 +782,8 @@ export async function syncMedicineAndDosesToDb(
   medicine: Medicine,
   upsertDoses: DoseRecord[],
   deleteDoseIds: string[] = [],
-): Promise<void> {
-  if (!uid) return;
+): Promise<boolean> {
+  if (!uid) return false;
   const cleanMed = stripUndefinedDeep(medicine);
 
   if (syncState.backend === 'firestore' && firestoreDb) {
@@ -689,38 +800,42 @@ export async function syncMedicineAndDosesToDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
   if (syncState.backend === 'rtdb' && realtimeDb) {
     try {
       const updates: Record<string, unknown> = {
-        [`users/${uid}/medicines/${medicine.medicineId}`]: cleanMed,
+        [`medicines/${medicine.medicineId}`]: cleanMed,
       };
       for (const delId of deleteDoseIds) {
-        updates[`users/${uid}/doses/${delId}`] = null;
+        updates[`doses/${delId}`] = null;
       }
       for (const dose of upsertDoses) {
-        updates[`users/${uid}/doses/${dose.doseRecordId}`] = stripUndefinedDeep(dose);
+        updates[`doses/${dose.doseRecordId}`] = stripUndefinedDeep(dose);
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/medicines/${medicine.medicineId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function deleteMedicineAndDosesFromDb(
   uid: string,
   medicineId: string,
   deleteDoseIds: string[],
-): Promise<void> {
-  if (!uid) return;
+): Promise<boolean> {
+  if (!uid) return false;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const db = firestoreDb;
@@ -733,35 +848,39 @@ export async function deleteMedicineAndDosesFromDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.DELETE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
   if (syncState.backend === 'rtdb' && realtimeDb) {
     try {
       const updates: Record<string, unknown> = {
-        [`users/${uid}/medicines/${medicineId}`]: null,
+        [`medicines/${medicineId}`]: null,
       };
       for (const delId of deleteDoseIds) {
-        updates[`users/${uid}/doses/${delId}`] = null;
+        updates[`doses/${delId}`] = null;
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.DELETE, `users/${uid}/medicines/${medicineId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function syncDosesAndNotificationsToDb(
   uid: string,
   doses: DoseRecord[],
   notifications: AppNotification[] = [],
-): Promise<void> {
-  if (!uid || (doses.length === 0 && notifications.length === 0)) return;
+): Promise<boolean> {
+  if (!uid || (doses.length === 0 && notifications.length === 0)) return true;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const db = firestoreDb;
@@ -776,10 +895,10 @@ export async function syncDosesAndNotificationsToDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -787,17 +906,21 @@ export async function syncDosesAndNotificationsToDb(
     try {
       const updates: Record<string, unknown> = {};
       for (const d of doses) {
-        updates[`users/${uid}/doses/${d.doseRecordId}`] = stripUndefinedDeep(d);
+        updates[`doses/${d.doseRecordId}`] = stripUndefinedDeep(d);
       }
       for (const n of notifications) {
-        updates[`users/${uid}/notifications/${n.notificationId}`] = stripUndefinedDeep(n);
+        updates[`notifications/${n.notificationId}`] = stripUndefinedDeep(n);
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/doses`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function syncDoseUpdateToDb(
@@ -805,8 +928,8 @@ export async function syncDoseUpdateToDb(
   dose: DoseRecord,
   updatedMedicine?: Medicine,
   newNotification?: AppNotification,
-): Promise<void> {
-  if (!uid) return;
+): Promise<boolean> {
+  if (!uid) return false;
   const cleanDose = stripUndefinedDeep(dose);
 
   if (syncState.backend === 'firestore' && firestoreDb) {
@@ -829,32 +952,36 @@ export async function syncDoseUpdateToDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.UPDATE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
   if (syncState.backend === 'rtdb' && realtimeDb) {
     try {
       const updates: Record<string, unknown> = {
-        [`users/${uid}/doses/${dose.doseRecordId}`]: cleanDose,
+        [`doses/${dose.doseRecordId}`]: cleanDose,
       };
       if (updatedMedicine) {
-        updates[`users/${uid}/medicines/${updatedMedicine.medicineId}`] =
+        updates[`medicines/${updatedMedicine.medicineId}`] =
           stripUndefinedDeep(updatedMedicine);
       }
       if (newNotification) {
-        updates[`users/${uid}/notifications/${newNotification.notificationId}`] =
+        updates[`notifications/${newNotification.notificationId}`] =
           stripUndefinedDeep(newNotification);
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.UPDATE, `users/${uid}/doses/${dose.doseRecordId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function uploadAndSavePrescriptionToDb(
@@ -864,47 +991,66 @@ export async function uploadAndSavePrescriptionToDb(
   if (!uid) return rx;
   let enriched: Prescription = { ...rx };
 
-  // Upload binary file to Firebase Storage when configured so Firestore/RTDB docs stay small
-  if (firebaseStorage && rx.fileDataUrl) {
-    try {
-      const safeName = rx.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const path = `users/${uid}/prescriptions/${rx.prescriptionId}/${safeName}`;
-      const fileRef = storageRef(firebaseStorage, path);
-      await uploadString(fileRef, rx.fileDataUrl, 'data_url');
-      const downloadUrl = await getDownloadURL(fileRef);
-      enriched = {
-        ...enriched,
-        storagePath: path,
-        fileUrl: downloadUrl,
-      };
-    } catch (err) {
-      console.warn('Firebase Storage prescription upload skipped, falling back to metadata/inline:', err);
-    }
-  }
-
-  const dbPayload = sanitizePrescriptionForDb(enriched);
+  // 1. Persist immediately to RTDB/Firestore first so unconfigured or slow Firebase Storage never blocks saving.
+  const initialMaxBytes =
+    syncState.backend === 'rtdb'
+      ? RTDB_MAX_INLINE_PRESCRIPTION_BYTES
+      : FIRESTORE_MAX_INLINE_PRESCRIPTION_BYTES;
+  const initialPayload = sanitizePrescriptionForDb(enriched, initialMaxBytes);
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const path = `users/${uid}/prescriptions/${rx.prescriptionId}`;
     try {
-      await setDoc(doc(firestoreDb, 'users', uid, 'prescriptions', rx.prescriptionId), dbPayload);
+      await setDoc(doc(firestoreDb, 'users', uid, 'prescriptions', rx.prescriptionId), initialPayload);
       markSynced();
-      return enriched;
     } catch (error) {
-      const res = recordDbFailure(error, OperationType.CREATE, path);
-      if (res !== 'switched-to-rtdb') return enriched;
+      recordDbFailure(error, OperationType.CREATE, path);
     }
   }
 
   if (syncState.backend === 'rtdb' && realtimeDb) {
     try {
+      const rtdbPayload = sanitizePrescriptionForDb(enriched, RTDB_MAX_INLINE_PRESCRIPTION_BYTES);
       await rtdbSet(
         rtdbRef(realtimeDb, `users/${uid}/prescriptions/${rx.prescriptionId}`),
-        dbPayload,
+        rtdbPayload,
       );
       markSynced();
     } catch (error) {
       recordDbFailure(error, OperationType.CREATE, `users/${uid}/prescriptions/${rx.prescriptionId}`);
+      return enriched;
+    }
+  }
+
+  // 2. Best-effort background upload to Firebase Storage (if configured) to offload binary bytes.
+  if (firebaseStorage && rx.fileDataUrl) {
+    try {
+      const safeName = rx.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `users/${uid}/prescriptions/${rx.prescriptionId}/${safeName}`;
+      const fileRef = storageRef(firebaseStorage, path);
+      await withTimeout(uploadString(fileRef, rx.fileDataUrl, 'data_url'), 5000, 'Storage upload');
+      const downloadUrl = await withTimeout(getDownloadURL(fileRef), 4000, 'Storage URL fetch');
+      enriched = {
+        ...enriched,
+        storagePath: path,
+        fileUrl: downloadUrl,
+      };
+      const storageLinkedPayload = sanitizePrescriptionForDb(enriched, initialMaxBytes);
+      if (syncState.backend === 'firestore' && firestoreDb) {
+        await setDoc(
+          doc(firestoreDb, 'users', uid, 'prescriptions', rx.prescriptionId),
+          storageLinkedPayload,
+          { merge: true },
+        );
+      } else if (syncState.backend === 'rtdb' && realtimeDb) {
+        await rtdbSet(
+          rtdbRef(realtimeDb, `users/${uid}/prescriptions/${rx.prescriptionId}`),
+          sanitizePrescriptionForDb(enriched, RTDB_MAX_INLINE_PRESCRIPTION_BYTES),
+        );
+      }
+      markSynced();
+    } catch (err) {
+      console.warn('Firebase Storage prescription upload skipped, kept inline in database:', err);
     }
   }
 
@@ -915,7 +1061,11 @@ export async function deletePrescriptionFromDb(uid: string, rx: Prescription): P
   if (!uid) return;
   if (firebaseStorage && rx.storagePath) {
     try {
-      await deleteObject(storageRef(firebaseStorage, rx.storagePath));
+      await withTimeout(
+        deleteObject(storageRef(firebaseStorage, rx.storagePath)),
+        4000,
+        'Storage delete',
+      );
     } catch {
       // ignore missing storage object
     }
@@ -935,8 +1085,8 @@ export async function upsertSubcollectionDoc<T extends object>(
     | 'notifications',
   docId: string,
   data: T,
-): Promise<void> {
-  if (!uid || !docId) return;
+): Promise<boolean> {
+  if (!uid || !docId) return false;
   const clean = stripUndefinedDeep(data);
 
   if (syncState.backend === 'firestore' && firestoreDb) {
@@ -944,10 +1094,10 @@ export async function upsertSubcollectionDoc<T extends object>(
     try {
       await setDoc(doc(firestoreDb, 'users', uid, subcollection, docId), clean, { merge: true });
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -955,10 +1105,14 @@ export async function upsertSubcollectionDoc<T extends object>(
     try {
       await rtdbSet(rtdbRef(realtimeDb, `users/${uid}/${subcollection}/${docId}`), clean);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/${subcollection}/${docId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function deleteSubcollectionDoc(
@@ -973,18 +1127,18 @@ export async function deleteSubcollectionDoc(
     | 'caregiverAudit'
     | 'notifications',
   docId: string,
-): Promise<void> {
-  if (!uid || !docId) return;
+): Promise<boolean> {
+  if (!uid || !docId) return false;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const path = `users/${uid}/${subcollection}/${docId}`;
     try {
       await deleteDoc(doc(firestoreDb, 'users', uid, subcollection, docId));
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.DELETE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -992,17 +1146,21 @@ export async function deleteSubcollectionDoc(
     try {
       await rtdbRemove(rtdbRef(realtimeDb, `users/${uid}/${subcollection}/${docId}`));
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.DELETE, `users/${uid}/${subcollection}/${docId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function syncEmergencyContactsToDb(
   uid: string,
   contacts: EmergencyContact[],
-): Promise<void> {
-  if (!uid || contacts.length === 0) return;
+): Promise<boolean> {
+  if (!uid || contacts.length === 0) return true;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const db = firestoreDb;
@@ -1014,10 +1172,10 @@ export async function syncEmergencyContactsToDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -1025,22 +1183,26 @@ export async function syncEmergencyContactsToDb(
     try {
       const updates: Record<string, unknown> = {};
       for (const c of contacts) {
-        updates[`users/${uid}/emergencyContacts/${c.contactId}`] = stripUndefinedDeep(c);
+        updates[`emergencyContacts/${c.contactId}`] = stripUndefinedDeep(c);
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/emergencyContacts`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function syncCaregiverAndAuditToDb(
   uid: string,
   caregiver: CaregiverAccess,
   auditEntry?: CaregiverAuditEntry,
-): Promise<void> {
-  if (!uid) return;
+): Promise<boolean> {
+  if (!uid) return false;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const db = firestoreDb;
@@ -1059,35 +1221,39 @@ export async function syncCaregiverAndAuditToDb(
       }
       await batch.commit();
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.WRITE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
   if (syncState.backend === 'rtdb' && realtimeDb) {
     try {
       const updates: Record<string, unknown> = {
-        [`users/${uid}/caregivers/${caregiver.caregiverId}`]: stripUndefinedDeep(caregiver),
+        [`caregivers/${caregiver.caregiverId}`]: stripUndefinedDeep(caregiver),
       };
       if (auditEntry) {
-        updates[`users/${uid}/caregiverAudit/${auditEntry.auditId}`] =
+        updates[`caregiverAudit/${auditEntry.auditId}`] =
           stripUndefinedDeep(auditEntry);
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.WRITE, `users/${uid}/caregivers/${caregiver.caregiverId}`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function markNotificationsReadInDb(
   uid: string,
   notificationIds: string[],
-): Promise<void> {
-  if (!uid || notificationIds.length === 0) return;
+): Promise<boolean> {
+  if (!uid || notificationIds.length === 0) return true;
 
   if (syncState.backend === 'firestore' && firestoreDb) {
     const db = firestoreDb;
@@ -1103,10 +1269,10 @@ export async function markNotificationsReadInDb(
         await batch.commit();
       }
       markSynced();
-      return;
+      return true;
     } catch (error) {
       const res = recordDbFailure(error, OperationType.UPDATE, path);
-      if (res !== 'switched-to-rtdb') return;
+      if (res !== 'switched-to-rtdb') return false;
     }
   }
 
@@ -1114,14 +1280,18 @@ export async function markNotificationsReadInDb(
     try {
       const updates: Record<string, unknown> = {};
       for (const id of notificationIds) {
-        updates[`users/${uid}/notifications/${id}/read`] = true;
+        updates[`notifications/${id}/read`] = true;
       }
-      await rtdbUpdate(rtdbRef(realtimeDb), updates);
+      await rtdbUpdate(rtdbRef(realtimeDb, `users/${uid}`), updates);
       markSynced();
+      return true;
     } catch (error) {
       recordDbFailure(error, OperationType.UPDATE, `users/${uid}/notifications`);
+      return false;
     }
   }
+
+  return false;
 }
 
 export async function deleteAllUserDatabaseData(uid: string): Promise<void> {

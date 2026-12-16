@@ -48,6 +48,8 @@ const parsedConfig = buildFirebaseConfigFromEnv({
   VITE_FIREBASE_MEASUREMENT_ID: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 });
 
+const preferFirestore = import.meta.env.VITE_FIREBASE_USE_FIRESTORE === 'true';
+
 export let firebaseApp: FirebaseApp | null = null;
 export let firebaseAuth: Auth | null = null;
 export let firestoreDb: Firestore | null = null;
@@ -58,25 +60,29 @@ if (parsedConfig.isConfigured && parsedConfig.options) {
   firebaseApp = getApps().length > 0 ? getApp() : initializeApp(parsedConfig.options);
   firebaseAuth = getAuth(firebaseApp);
 
-  try {
-    firestoreDb = initializeFirestore(firebaseApp, {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    });
-  } catch {
-    try {
-      firestoreDb = getFirestore(firebaseApp);
-    } catch {
-      firestoreDb = null;
-    }
-  }
-
+  // Initialize Realtime Database first when databaseURL is configured so RTDB is used directly
+  // without opening failing Firestore WebChannel connections when Firestore isn't provisioned.
   if (parsedConfig.options.databaseURL) {
     try {
       realtimeDb = getDatabase(firebaseApp, parsedConfig.options.databaseURL);
     } catch {
       realtimeDb = null;
+    }
+  }
+
+  if (preferFirestore || !realtimeDb) {
+    try {
+      firestoreDb = initializeFirestore(firebaseApp, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      try {
+        firestoreDb = getFirestore(firebaseApp);
+      } catch {
+        firestoreDb = null;
+      }
     }
   }
 
@@ -91,6 +97,14 @@ if (parsedConfig.isConfigured && parsedConfig.options) {
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const activeFirebaseDatabaseMode: 'rtdb' | 'firestore' | 'local' = realtimeDb && !preferFirestore
+  ? 'rtdb'
+  : firestoreDb
+    ? 'firestore'
+    : realtimeDb
+      ? 'rtdb'
+      : 'local';
 
 export const isFirebaseAuthConfigured = Boolean(firebaseAuth);
 export const isFirebaseDbConfigured = Boolean(firestoreDb || realtimeDb);

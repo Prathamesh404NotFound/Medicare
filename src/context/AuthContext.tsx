@@ -62,6 +62,14 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const pendingRegistrationOverridesRef = React.useRef<{
+    email: string;
+    fullNameOverride: string;
+    dateOfBirth: string;
+    phone?: string;
+    preferredLanguage: LanguageCode;
+  } | null>(null);
+  const profileSyncEpochRef = React.useRef(0);
 
   const hydrateFirebaseUser = useCallback(
     (
@@ -73,6 +81,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         preferredLanguage?: LanguageCode;
       },
     ) => {
+      const normalizedEmail = (fbUser.email || '').trim().toLowerCase();
+      const pendingOverrides =
+        !overrides &&
+        pendingRegistrationOverridesRef.current &&
+        pendingRegistrationOverridesRef.current.email === normalizedEmail
+          ? pendingRegistrationOverridesRef.current
+          : undefined;
+      const effectiveOverrides = overrides || pendingOverrides;
+
       const existingProfile = loadUserProfile(fbUser.uid);
       const currentLang = (
         i18n.language === 'hi' || i18n.language === 'mr' ? i18n.language : 'en'
@@ -80,10 +97,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
       const profile = mergeFirebaseUserProfile(fbUser, existingProfile, {
-        fullNameOverride: overrides?.fullNameOverride,
-        dateOfBirth: overrides?.dateOfBirth,
-        phone: overrides?.phone,
-        preferredLanguage: overrides?.preferredLanguage || existingProfile?.preferredLanguage || currentLang,
+        fullNameOverride: effectiveOverrides?.fullNameOverride,
+        dateOfBirth: effectiveOverrides?.dateOfBirth,
+        phone: effectiveOverrides?.phone,
+        preferredLanguage:
+          effectiveOverrides?.preferredLanguage || existingProfile?.preferredLanguage || currentLang,
         timeZone: existingProfile?.timeZone || detectedTz,
       });
 
@@ -94,22 +112,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(profile);
       setAppLanguage(profile.preferredLanguage);
 
+      const epoch = ++profileSyncEpochRef.current;
+
       // Sync profile with Firebase cloud database asynchronously
       void (async () => {
+        if (effectiveOverrides) {
+          await saveCloudUserProfile(profile);
+          return;
+        }
+
         const cloudProfile = await loadCloudUserProfile(fbUser.uid);
+        if (epoch !== profileSyncEpochRef.current) return;
+
         if (cloudProfile) {
           const mergedCloud = mergeFirebaseUserProfile(fbUser, cloudProfile, {
-            fullNameOverride: overrides?.fullNameOverride,
-            dateOfBirth: overrides?.dateOfBirth,
-            phone: overrides?.phone,
-            preferredLanguage:
-              overrides?.preferredLanguage || cloudProfile.preferredLanguage || currentLang,
+            preferredLanguage: cloudProfile.preferredLanguage || currentLang,
             timeZone: cloudProfile.timeZone || detectedTz,
           });
           saveUserProfile(mergedCloud);
           setUser((curr) => (curr?.uid === fbUser.uid ? mergedCloud : curr));
           setAppLanguage(mergedCloud.preferredLanguage);
-          if (overrides) {
+          if (mergedCloud.fullName !== cloudProfile.fullName) {
             await saveCloudUserProfile(mergedCloud);
           }
         } else {
@@ -192,16 +215,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(
     async (payload: RegisterPayload) => {
-      const res = await registerWithEmailFirebase(payload.fullName, payload.email, payload.password);
-      if (!res.ok || !res.user) {
-        return { ok: false, error: res.error || 'Unable to create account.' };
-      }
-      hydrateFirebaseUser(res.user, {
-        fullNameOverride: payload.fullName,
+      const overrides = {
+        email: payload.email.trim().toLowerCase(),
+        fullNameOverride: payload.fullName.trim(),
         dateOfBirth: payload.dateOfBirth,
         phone: payload.phone,
         preferredLanguage: payload.preferredLanguage,
-      });
+      };
+      pendingRegistrationOverridesRef.current = overrides;
+      const res = await registerWithEmailFirebase(payload.fullName, payload.email, payload.password);
+      if (!res.ok || !res.user) {
+        pendingRegistrationOverridesRef.current = null;
+        return { ok: false, error: res.error || 'Unable to create account.' };
+      }
+      hydrateFirebaseUser(res.user, overrides);
+      pendingRegistrationOverridesRef.current = null;
       return { ok: true };
     },
     [hydrateFirebaseUser],

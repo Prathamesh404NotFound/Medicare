@@ -35,12 +35,16 @@ import {
   syncEmergencyContactsToDb,
   syncMedicineAndDosesToDb,
   syncSettingsToDb,
+  syncEntireWorkspaceToDb,
   uploadAndSavePrescriptionToDb,
   upsertSubcollectionDoc,
   type DatabaseSyncState,
 } from '../services/databaseService';
 import {
+  FIRESTORE_MAX_INLINE_PRESCRIPTION_BYTES,
   mergeCloudAndLocalWorkspace,
+  normalizeWorkspaceRecords,
+  RTDB_MAX_INLINE_PRESCRIPTION_BYTES,
   sanitizePrescriptionForDb,
   workspaceHasAnyData,
 } from '../utils/databaseHelpers';
@@ -130,6 +134,8 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   const notifiedDoseIdsRef = useRef<Set<string>>(new Set());
   const workspaceRef = useRef<UserWorkspaceData | null>(null);
   const userTimeZoneRef = useRef<string | undefined>(user?.timeZone);
+  const mutationEpochRef = useRef(0);
+  const lastAlertedDbErrorRef = useRef<string | null>(null);
 
   useEffect(() => {
     workspaceRef.current = workspace;
@@ -154,6 +160,28 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  useEffect(() => {
+    if (
+      (dbSyncState.status === 'permission-denied' ||
+        dbSyncState.status === 'quota-exceeded' ||
+        dbSyncState.status === 'error') &&
+      dbSyncState.errorMessage &&
+      lastAlertedDbErrorRef.current !== `${dbSyncState.status}:${dbSyncState.errorMessage}`
+    ) {
+      lastAlertedDbErrorRef.current = `${dbSyncState.status}:${dbSyncState.errorMessage}`;
+      pushToast({
+        type: 'warning',
+        title:
+          dbSyncState.status === 'permission-denied'
+            ? 'Cloud database rules blocked save'
+            : 'Cloud database sync issue',
+        description: dbSyncState.errorMessage,
+      });
+    } else if (dbSyncState.status === 'synced') {
+      lastAlertedDbErrorRef.current = null;
+    }
+  }, [dbSyncState.status, dbSyncState.errorMessage, pushToast]);
 
   const hydrateAndEvaluate = useCallback(
     (uid: string, source: UserWorkspaceData, timeZone?: string) => {
@@ -241,64 +269,49 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     setLoading(true);
 
-    const localLoaded = loadWorkspaceData(uid) || createEmptyWorkspace(uid);
+    const localLoaded = normalizeWorkspaceRecords(
+      uid,
+      loadWorkspaceData(uid) || createEmptyWorkspace(uid),
+    );
     const localResult = hydrateAndEvaluate(uid, localLoaded, userTimeZoneRef.current);
     saveWorkspaceData(uid, localResult.hydrated);
     workspaceRef.current = localResult.hydrated;
     setWorkspace(localResult.hydrated);
     setLoading(false);
 
+    const epochAtLoadStart = mutationEpochRef.current;
     let unsubscribeCloud = () => {};
 
     void (async () => {
       const cloudRes = await loadCloudWorkspace(uid);
       if (cancelled) return;
 
-      const mergedSource = mergeCloudAndLocalWorkspace(
-        cloudRes.workspace,
-        loadWorkspaceData(uid),
-        cloudRes.existsInCloud,
-      );
-      const cloudResult = hydrateAndEvaluate(uid, mergedSource, userTimeZoneRef.current);
+      const userMutatedWhileLoading = mutationEpochRef.current !== epochAtLoadStart;
 
-      saveWorkspaceData(uid, cloudResult.hydrated);
-      workspaceRef.current = cloudResult.hydrated;
-      setWorkspace(cloudResult.hydrated);
+      if (!userMutatedWhileLoading) {
+        const mergedSource = mergeCloudAndLocalWorkspace(
+          cloudRes.workspace,
+          loadWorkspaceData(uid),
+          cloudRes.existsInCloud,
+        );
+        const cloudResult = hydrateAndEvaluate(uid, mergedSource, userTimeZoneRef.current);
 
-      if (!cloudRes.existsInCloud) {
-        if (workspaceHasAnyData(localLoaded)) {
-          await syncSettingsToDb(uid, cloudResult.hydrated.settings);
-          for (const med of cloudResult.hydrated.medicines) {
-            await upsertSubcollectionDoc(uid, 'medicines', med.medicineId, med);
+        saveWorkspaceData(uid, cloudResult.hydrated);
+        workspaceRef.current = cloudResult.hydrated;
+        setWorkspace(cloudResult.hydrated);
+
+        if (!cloudRes.existsInCloud) {
+          if (workspaceHasAnyData(localLoaded)) {
+            await syncEntireWorkspaceToDb(uid, cloudResult.hydrated);
+          } else {
+            await syncSettingsToDb(uid, cloudResult.hydrated.settings);
           }
-          await syncDosesAndNotificationsToDb(
-            uid,
-            cloudResult.hydrated.doses,
-            cloudResult.hydrated.notifications,
-          );
-          for (const rx of cloudResult.hydrated.prescriptions) {
-            await upsertSubcollectionDoc(
-              uid,
-              'prescriptions',
-              rx.prescriptionId,
-              sanitizePrescriptionForDb(rx),
-            );
-          }
-          for (const hr of cloudResult.hydrated.healthRecords) {
-            await upsertSubcollectionDoc(uid, 'healthRecords', hr.recordId, hr);
-          }
-          await syncEmergencyContactsToDb(uid, cloudResult.hydrated.emergencyContacts);
-          for (const cg of cloudResult.hydrated.caregivers) {
-            await syncCaregiverAndAuditToDb(uid, cg);
-          }
-          for (const aud of cloudResult.hydrated.caregiverAudit) {
-            await upsertSubcollectionDoc(uid, 'caregiverAudit', aud.auditId, aud);
-          }
-        } else {
-          await syncSettingsToDb(uid, cloudResult.hydrated.settings);
+        } else if (cloudResult.changedDoses.length > 0 || cloudResult.newNotifs.length > 0) {
+          await syncDosesAndNotificationsToDb(uid, cloudResult.changedDoses, cloudResult.newNotifs);
         }
-      } else if (cloudResult.changedDoses.length > 0 || cloudResult.newNotifs.length > 0) {
-        await syncDosesAndNotificationsToDb(uid, cloudResult.changedDoses, cloudResult.newNotifs);
+      } else if (workspaceRef.current) {
+        // User added or modified data locally while initial cloud read was in flight; sync it up
+        await syncEntireWorkspaceToDb(uid, workspaceRef.current);
       }
 
       if (cancelled) return;
@@ -315,11 +328,11 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             return existing?.fileDataUrl ? { ...p, fileDataUrl: existing.fileDataUrl } : p;
           });
         }
-        const next: UserWorkspaceData = {
+        const next = normalizeWorkspaceRecords(uid, {
           ...current,
           ...patch,
           prescriptions: nextPrescriptions,
-        };
+        });
         saveWorkspaceData(uid, next);
         workspaceRef.current = next;
         setWorkspace(next);
@@ -334,20 +347,48 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
 
   const syncWorkspaceNow = useCallback(async () => {
     if (!uid) return;
+    const localSnapshot = workspaceRef.current || loadWorkspaceData(uid);
     const cloudRes = await loadCloudWorkspace(uid);
+    const currentSync = getDatabaseSyncState();
+    if (
+      currentSync.status === 'permission-denied' ||
+      currentSync.status === 'error' ||
+      currentSync.status === 'offline'
+    ) {
+      pushToast({
+        type: 'warning',
+        title: 'Cloud sync failed',
+        description: currentSync.errorMessage || 'Unable to reach Firebase database.',
+      });
+      return;
+    }
+
     const merged = mergeCloudAndLocalWorkspace(
       cloudRes.workspace,
-      workspaceRef.current || loadWorkspaceData(uid),
+      localSnapshot,
       cloudRes.existsInCloud,
     );
     const result = hydrateAndEvaluate(uid, merged, userTimeZoneRef.current);
     saveWorkspaceData(uid, result.hydrated);
     workspaceRef.current = result.hydrated;
     setWorkspace(result.hydrated);
-    if (result.changedDoses.length > 0 || result.newNotifs.length > 0) {
+
+    if (!cloudRes.existsInCloud && workspaceHasAnyData(result.hydrated)) {
+      await syncEntireWorkspaceToDb(uid, result.hydrated);
+    } else if (result.changedDoses.length > 0 || result.newNotifs.length > 0) {
       await syncDosesAndNotificationsToDb(uid, result.changedDoses, result.newNotifs);
     }
-    pushToast({ type: 'success', title: 'Cloud database synced' });
+
+    const postSync = getDatabaseSyncState();
+    if (postSync.status === 'synced') {
+      pushToast({ type: 'success', title: 'Cloud database synced' });
+    } else {
+      pushToast({
+        type: 'warning',
+        title: 'Cloud sync incomplete',
+        description: postSync.errorMessage || 'Check Firebase database connection and rules.',
+      });
+    }
   }, [uid, hydrateAndEvaluate, pushToast]);
 
   // Apply theme class to document root
@@ -363,8 +404,9 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   const persistWorkspace = useCallback(
     (updater: (prev: UserWorkspaceData) => UserWorkspaceData) => {
       if (!uid) return;
+      mutationEpochRef.current += 1;
       const base = workspaceRef.current || createEmptyWorkspace(uid);
-      const next = updater(base);
+      const next = normalizeWorkspaceRecords(uid, updater(base));
       saveWorkspaceData(uid, next);
       workspaceRef.current = next;
       setWorkspace(next);
@@ -873,7 +915,12 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         uid,
         'prescriptions',
         prescriptionId,
-        sanitizePrescriptionForDb(updated),
+        sanitizePrescriptionForDb(
+          updated,
+          getDatabaseSyncState().backend === 'rtdb'
+            ? RTDB_MAX_INLINE_PRESCRIPTION_BYTES
+            : FIRESTORE_MAX_INLINE_PRESCRIPTION_BYTES,
+        ),
       );
       pushToast({ type: 'success', title: 'Prescription updated' });
     },

@@ -133,4 +133,19 @@ test('mergeFirebaseUserProfile creates and preserves Google and email profiles',
   assert.equal(createdPassword.authProvider, 'password');
   assert.equal(createdPassword.fullName, 'Aarav Kulkarni');
   assert.equal(createdPassword.dateOfBirth, '1988-09-10');
+
+  const upgraded = mergeFirebaseUserProfile(
+    {
+      uid: 'fb-uid-2',
+      email: 'user@domain.com',
+      displayName: 'Aarav Kulkarni',
+      photoURL: null,
+      provider: 'password',
+    },
+    {
+      ...createdPassword,
+      fullName: 'user',
+    },
+  );
+  assert.equal(upgraded.fullName, 'Aarav Kulkarni');
 });

@@ -26,6 +26,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { user, logout, updateProfile } = useAuth();
   const {
+    dbSyncState,
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -322,7 +323,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   </span>
                 )}
                 <span className="hidden sm:inline max-w-[130px] truncate text-xs font-semibold text-[#172B3A] dark:text-slate-100">
-                  {user?.fullName.split(' ')[0]}
+                  {user?.fullName?.trim().split(/\s+/)[0] || 'User'}
                 </span>
               </button>
 
@@ -367,6 +368,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-10">
+          {(dbSyncState.status === 'permission-denied' ||
+            dbSyncState.status === 'quota-exceeded' ||
+            dbSyncState.status === 'error') &&
+            dbSyncState.errorMessage && (
+              <div
+                role="alert"
+                className="no-print mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+              >
+                <strong className="font-semibold">Firebase Realtime Database Notice:</strong>{' '}
+                {dbSyncState.errorMessage}
+              </div>
+            )}
           {children}
         </main>
 

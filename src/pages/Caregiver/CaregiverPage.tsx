@@ -335,7 +335,7 @@ export function CaregiverPage() {
                         <label key={k} className="inline-flex items-center gap-1.5">
                           <input
                             type="checkbox"
-                            checked={cg.permissions[k]}
+                            checked={Boolean(cg.permissions?.[k])}
                             onChange={(e) =>
                               updateCaregiverPermissions(cg.caregiverId, {
                                 ...cg.permissions,
@@ -404,7 +404,7 @@ export function CaregiverPage() {
               </button>
             </div>
             <div className="mt-4 space-y-3 text-sm">
-              {previewCaregiver.permissions.viewSchedule ? (
+              {previewCaregiver.permissions?.viewSchedule ? (
                 <div>
                   <p className="text-xs font-semibold text-[#0D7377]">Permitted Active Schedule</p>
                   <ul className="mt-1.5 space-y-1 text-xs text-[#4A5D70] dark:text-slate-300">
@@ -412,7 +412,7 @@ export function CaregiverPage() {
                       .filter((m) => m.status === 'active')
                       .map((m) => (
                         <li key={m.medicineId}>
-                          {m.medicineName} · {m.reminderTimes.join(', ')}
+                          {m.medicineName} · {(m.reminderTimes || []).join(', ') || '—'}
                         </li>
                       ))}
                   </ul>
@@ -421,7 +421,7 @@ export function CaregiverPage() {
                 <p className="text-xs text-[#738294]">Schedule visibility is disabled for this caregiver.</p>
               )}
 
-              {previewCaregiver.permissions.viewDoseStatus && (
+              {previewCaregiver.permissions?.viewDoseStatus && (
                 <div>
                   <p className="text-xs font-semibold text-[#0D7377]">Recent Dose Statuses</p>
                   <p className="mt-1 text-xs text-[#4A5D70] dark:text-slate-300">

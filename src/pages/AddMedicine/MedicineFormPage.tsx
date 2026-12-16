@@ -67,9 +67,17 @@ export function MedicineFormPage() {
       setEndDate(existing.endDate || '');
       setIsOngoing(existing.isOngoing);
       setFrequencyType(existing.frequencyType);
-      setIntervalHours(existing.frequencyConfig.intervalHours || 8);
-      setSelectedWeekdays(existing.frequencyConfig.weekdays || [1, 3, 5]);
-      setReminderTimes(existing.reminderTimes);
+      setIntervalHours(existing.frequencyConfig?.intervalHours || 8);
+      setSelectedWeekdays(
+        Array.isArray(existing.frequencyConfig?.weekdays) && existing.frequencyConfig.weekdays.length > 0
+          ? existing.frequencyConfig.weekdays
+          : [1, 3, 5],
+      );
+      setReminderTimes(
+        Array.isArray(existing.reminderTimes) && existing.reminderTimes.length > 0
+          ? existing.reminderTimes
+          : ['08:00'],
+      );
       setDoctorName(existing.doctorName || '');
       setPharmacyDetails(existing.pharmacyDetails || '');
       setStorageInstructions(existing.storageInstructions || '');
@@ -136,6 +144,12 @@ export function MedicineFormPage() {
       return;
     }
 
+    const parseOptNum = (val: string) => {
+      if (!val.trim()) return undefined;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? n : undefined;
+    };
+
     const payload = {
       medicineName: medicineName.trim(),
       imageUrl,
@@ -159,9 +173,9 @@ export function MedicineFormPage() {
       doctorName: doctorName.trim() || undefined,
       pharmacyDetails: pharmacyDetails.trim() || undefined,
       expiryDate: expiryDate || undefined,
-      refillQuantity: refillQuantity ? Number(refillQuantity) : undefined,
-      remainingQuantity: remainingQuantity ? Number(remainingQuantity) : undefined,
-      refillThreshold: refillThreshold ? Number(refillThreshold) : undefined,
+      refillQuantity: parseOptNum(refillQuantity),
+      remainingQuantity: parseOptNum(remainingQuantity),
+      refillThreshold: parseOptNum(refillThreshold),
       status: existing?.status || ('active' as const),
     };
 

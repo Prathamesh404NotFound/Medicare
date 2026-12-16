@@ -62,8 +62,13 @@ export function HealthRecordsPage() {
     setUnit(rec.unit);
     setContext(rec.context || 'fasting');
     const dt = new Date(rec.measuredAt);
-    setDateInput(dt.toISOString().slice(0, 10));
-    setTimeInput(dt.toISOString().slice(11, 16));
+    const localYear = dt.getFullYear();
+    const localMonth = String(dt.getMonth() + 1).padStart(2, '0');
+    const localDay = String(dt.getDate()).padStart(2, '0');
+    const localHour = String(dt.getHours()).padStart(2, '0');
+    const localMin = String(dt.getMinutes()).padStart(2, '0');
+    setDateInput(`${localYear}-${localMonth}-${localDay}`);
+    setTimeInput(`${localHour}:${localMin}`);
     setNotes(rec.notes || '');
     setShowForm(true);
   };
@@ -72,9 +77,15 @@ export function HealthRecordsPage() {
     e.preventDefault();
     const num1 = Number(val1);
     const num2 = val2 ? Number(val2) : undefined;
-    if (Number.isNaN(num1) || num1 <= 0) return;
+    if (!Number.isFinite(num1) || num1 <= 0) return;
+    if (activeTab === 'blood_pressure' && (num2 === undefined || !Number.isFinite(num2) || num2 <= 0)) {
+      return;
+    }
 
-    const measuredAt = new Date(`${dateInput}T${timeInput}:00`).toISOString();
+    const parsedDate = new Date(`${dateInput}T${timeInput || '08:30'}:00`);
+    const measuredAt = Number.isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString();
 
     if (editingId) {
       updateHealthRecord(editingId, {
@@ -174,7 +185,7 @@ export function HealthRecordsPage() {
           >
             <p className="text-xs font-medium text-[#738294]">Latest Blood Pressure (Recorded)</p>
             <p className="mt-2 font-mono text-2xl font-bold text-[#172B3A] tabular-nums dark:text-slate-100">
-              {latestBp ? `${latestBp.measurementValue}/${latestBp.secondaryValue} mmHg` : 'No data'}
+              {latestBp ? `${latestBp.measurementValue}/${latestBp.secondaryValue ?? '—'} mmHg` : 'No data'}
             </p>
           </button>
 
@@ -462,7 +473,7 @@ export function HealthRecordsPage() {
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold tabular-nums">
                       {r.recordType === 'blood_pressure'
-                        ? `${r.measurementValue}/${r.secondaryValue} ${r.unit}`
+                        ? `${r.measurementValue}/${r.secondaryValue ?? '—'} ${r.unit}`
                         : `${r.measurementValue} ${r.unit}`}
                     </td>
                     <td className="px-4 py-3 text-xs text-[#738294]">

@@ -36,7 +36,11 @@ export function MedicinesPage() {
     const q = search.trim().toLowerCase();
     return medicines
       .filter((m) => {
-        if (q && !m.medicineName.toLowerCase().includes(q) && !m.category.toLowerCase().includes(q)) {
+        if (
+          q &&
+          !m.medicineName.toLowerCase().includes(q) &&
+          !(m.category || '').toLowerCase().includes(q)
+        ) {
           return false;
         }
         if (typeFilter !== 'all' && m.medicineType !== typeFilter) return false;
@@ -227,12 +231,12 @@ export function MedicinesPage() {
                         <strong className="text-[#172B3A] dark:text-slate-100">
                           {med.dosage} {med.dosageUnit}
                         </strong>{' '}
-                        · {med.foodTiming.replace('_', ' ')}
+                        · {(med.foodTiming || 'as_directed').replace(/_/g, ' ')}
                       </p>
                       <p>
                         Times:{' '}
                         <span className="font-mono font-medium tabular-nums">
-                          {med.reminderTimes.join(', ')}
+                          {(med.reminderTimes || []).join(', ') || '—'}
                         </span>
                       </p>
                       {(refill === 'low' || refill === 'empty' || expiry === 'expiring_soon' || expiry === 'expired') && (
@@ -312,7 +316,7 @@ export function MedicinesPage() {
                       {med.dosage} {med.dosageUnit}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs tabular-nums text-[#4A5D70] dark:text-slate-300">
-                      {med.reminderTimes.join(', ')}
+                      {(med.reminderTimes || []).join(', ') || '—'}
                     </td>
                     <td className="px-4 py-3">
                       <MedicineStatusIndicator status={med.status} />

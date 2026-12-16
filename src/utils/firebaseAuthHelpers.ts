@@ -135,9 +135,12 @@ export function mergeFirebaseUserProfile(
   const nowIso = options?.nowIso || new Date().toISOString();
   const normalizedEmail = (fbUser.email || existingProfile?.email || '').trim().toLowerCase();
   const emailHandle = normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : '';
+  const existingName = existingProfile?.fullName?.trim();
+  const isPlaceholderExisting =
+    !existingName || existingName === emailHandle || existingName === 'MediCare User';
   const fallbackName =
     options?.fullNameOverride?.trim() ||
-    existingProfile?.fullName?.trim() ||
+    (!isPlaceholderExisting ? existingName : fbUser.displayName?.trim() || existingName) ||
     fbUser.displayName?.trim() ||
     emailHandle ||
     'MediCare User';

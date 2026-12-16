@@ -144,19 +144,19 @@ export function MedicineDetailPage() {
                 <div className="flex justify-between gap-4">
                   <dt className="text-[#738294]">Reminder Times</dt>
                   <dd className="font-mono font-semibold text-[#172B3A] dark:text-slate-100">
-                    {medicine.reminderTimes.join(', ')}
+                    {(medicine.reminderTimes || []).join(', ') || '—'}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
                   <dt className="text-[#738294]">Frequency</dt>
                   <dd className="capitalize text-[#172B3A] dark:text-slate-100">
-                    {medicine.frequencyType.replace(/_/g, ' ')}
+                    {(medicine.frequencyType || 'once_daily').replace(/_/g, ' ')}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
                   <dt className="text-[#738294]">Meal Timing</dt>
                   <dd className="capitalize text-[#172B3A] dark:text-slate-100">
-                    {medicine.foodTiming.replace('_', ' ')}
+                    {(medicine.foodTiming || 'as_directed').replace(/_/g, ' ')}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">

@@ -91,8 +91,8 @@ export function buildScheduledIso(dateStr: string, timeStr: string, timeZone?: s
 
 export function expandReminderTimesForMedicine(medicine: Medicine): string[] {
   if (medicine.frequencyType === 'every_x_hours') {
-    const interval = Math.max(1, Math.min(24, medicine.frequencyConfig.intervalHours || 8));
-    const anchor = medicine.reminderTimes[0] || '08:00';
+    const interval = Math.max(1, Math.min(24, medicine.frequencyConfig?.intervalHours || 8));
+    const anchor = (medicine.reminderTimes || [])[0] || '08:00';
     const [startH, startM] = anchor.split(':').map(Number);
     const times: string[] = [];
     let currentMinutes = startH * 60 + startM;
@@ -109,7 +109,7 @@ export function expandReminderTimesForMedicine(medicine: Medicine): string[] {
     }
     return times.sort();
   }
-  return Array.from(new Set(medicine.reminderTimes)).filter((t) => /^\d{2}:\d{2}$/.test(t)).sort();
+  return Array.from(new Set(medicine.reminderTimes || [])).filter((t) => /^\d{2}:\d{2}$/.test(t)).sort();
 }
 
 export function isMedicineScheduledOnDate(medicine: Medicine, dateStr: string): boolean {
@@ -123,7 +123,7 @@ export function isMedicineScheduledOnDate(medicine: Medicine, dateStr: string): 
     return weekday === startWeekday;
   }
   if (medicine.frequencyType === 'selected_weekdays') {
-    const allowed = medicine.frequencyConfig.weekdays || [];
+    const allowed = medicine.frequencyConfig?.weekdays || [];
     return allowed.includes(weekday);
   }
   return true;

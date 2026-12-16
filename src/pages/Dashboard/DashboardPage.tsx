@@ -67,7 +67,7 @@ export function DashboardPage() {
         ? t('dashboard.greetingAfternoon')
         : t('dashboard.greetingEvening');
 
-  const firstName = user?.fullName.split(' ')[0] || 'User';
+  const firstName = user?.fullName?.trim().split(/\s+/)[0] || 'User';
 
   const todayDoses = useMemo(() => {
     return doses
@@ -330,7 +330,7 @@ export function DashboardPage() {
                               <span className="font-mono font-semibold tabular-nums">
                                 {dose.scheduledTime}
                               </span>{' '}
-                              · {dose.foodTiming.replace('_', ' ')}
+                              · {(dose.foodTiming || 'as_directed').replace(/_/g, ' ')}
                             </p>
                             {dose.snoozedUntil && dose.status === 'snoozed' && (
                               <p className="mt-0.5 font-mono text-[11px] text-amber-700 dark:text-amber-400">
@@ -544,7 +544,7 @@ export function DashboardPage() {
                 <div className="pr-3">
                   <p className="text-[11px] text-[#738294] dark:text-slate-400">BP</p>
                   <p className="mt-0.5 font-mono text-sm font-bold text-[#172B3A] tabular-nums dark:text-slate-100">
-                    {latestBp ? `${latestBp.measurementValue}/${latestBp.secondaryValue}` : '—'}
+                    {latestBp ? `${latestBp.measurementValue}/${latestBp.secondaryValue ?? '—'}` : '—'}
                   </p>
                   <p className="text-[10px] text-[#738294]">mmHg</p>
                 </div>
