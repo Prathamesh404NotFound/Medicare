@@ -21,6 +21,30 @@ import {
   type UserWorkspaceData,
 } from '../services/storageService';
 import {
+  deleteMedicineAndDosesFromDb,
+  deletePrescriptionFromDb,
+  deleteSubcollectionDoc,
+  getDatabaseSyncState,
+  loadCloudWorkspace,
+  markNotificationsReadInDb,
+  subscribeCloudWorkspace,
+  subscribeDbSyncState,
+  syncCaregiverAndAuditToDb,
+  syncDosesAndNotificationsToDb,
+  syncDoseUpdateToDb,
+  syncEmergencyContactsToDb,
+  syncMedicineAndDosesToDb,
+  syncSettingsToDb,
+  uploadAndSavePrescriptionToDb,
+  upsertSubcollectionDoc,
+  type DatabaseSyncState,
+} from '../services/databaseService';
+import {
+  mergeCloudAndLocalWorkspace,
+  sanitizePrescriptionForDb,
+  workspaceHasAnyData,
+} from '../utils/databaseHelpers';
+import {
   addDaysToDateString,
   evaluateDueAndMissedDoses,
   formatDateInTimeZone,
@@ -44,6 +68,8 @@ export interface ToastMessage {
 
 interface MediCareContextValue {
   loading: boolean;
+  dbSyncState: DatabaseSyncState;
+  syncWorkspaceNow: () => Promise<void>;
   medicines: Medicine[];
   doses: DoseRecord[];
   prescriptions: Prescription[];
@@ -98,9 +124,24 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   const { user, authReady } = useAuth();
   const [loading, setLoading] = useState(true);
   const [workspace, setWorkspace] = useState<UserWorkspaceData | null>(null);
+  const [dbSyncState, setDbSyncState] = useState<DatabaseSyncState>(() => getDatabaseSyncState());
   const [activeReminderDoseId, setActiveReminderDoseId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const notifiedDoseIdsRef = useRef<Set<string>>(new Set());
+  const workspaceRef = useRef<UserWorkspaceData | null>(null);
+  const userTimeZoneRef = useRef<string | undefined>(user?.timeZone);
+
+  useEffect(() => {
+    workspaceRef.current = workspace;
+  }, [workspace]);
+
+  useEffect(() => {
+    userTimeZoneRef.current = user?.timeZone;
+  }, [user?.timeZone]);
+
+  useEffect(() => {
+    return subscribeDbSyncState(setDbSyncState);
+  }, []);
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = generateId('tst');
@@ -114,81 +155,200 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Load workspace for authenticated user
+  const hydrateAndEvaluate = useCallback(
+    (uid: string, source: UserWorkspaceData, timeZone?: string) => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const todayStr = formatDateInTimeZone(now, timeZone);
+      const rangeEnd = addDaysToDateString(todayStr, 6);
+
+      let generated: DoseRecord[] = [];
+      for (const med of source.medicines) {
+        if (med.status === 'active') {
+          const created = generateDosesForMedicine(
+            med,
+            todayStr,
+            rangeEnd,
+            [...source.doses, ...generated],
+            nowIso,
+            timeZone,
+            todayStr,
+          );
+          generated = [...generated, ...created];
+        }
+      }
+
+      const mergedDoses = [...source.doses, ...generated];
+      const evaluated = evaluateDueAndMissedDoses(
+        mergedDoses,
+        nowIso,
+        source.settings.missedGracePeriodMinutes,
+      );
+
+      const startupNotifications: AppNotification[] = [];
+      for (const d of evaluated.newlyDue) {
+        if (!notifiedDoseIdsRef.current.has(d.doseRecordId)) {
+          notifiedDoseIdsRef.current.add(d.doseRecordId);
+          startupNotifications.push({
+            notificationId: generateId('ntf'),
+            userId: uid,
+            title: `${d.medicineName} is due`,
+            message: `${d.dosageSummary} scheduled for ${d.scheduledTime}.`,
+            type: 'reminder',
+            read: false,
+            doseRecordId: d.doseRecordId,
+            medicineId: d.medicineId,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      const inventoryNotifs = collectInventoryNotifications(
+        source.medicines,
+        [...startupNotifications, ...source.notifications],
+        todayStr,
+        uid,
+        nowIso,
+      );
+
+      const hydrated: UserWorkspaceData = {
+        ...source,
+        doses: evaluated.updatedDoses,
+        notifications: [...startupNotifications, ...inventoryNotifs, ...source.notifications].slice(0, 60),
+      };
+
+      const changedDoses = [...generated, ...evaluated.newlyDue, ...evaluated.newlyMissed];
+      const newNotifs = [...startupNotifications, ...inventoryNotifs];
+
+      return { hydrated, changedDoses, newNotifs };
+    },
+    [],
+  );
+
+  // Load workspace for authenticated user (instant local hydration + cloud DB fetch + live sync)
+  const uid = user?.uid || null;
+
   useEffect(() => {
     if (!authReady) return;
-    if (!user) {
+    if (!uid) {
       setWorkspace(null);
+      workspaceRef.current = null;
       setActiveReminderDoseId(null);
       setLoading(false);
       return;
     }
 
+    let cancelled = false;
     setLoading(true);
-    const loaded = loadWorkspaceData(user.uid) || createEmptyWorkspace(user.uid);
-    const now = new Date();
-    const nowIso = now.toISOString();
-    const todayStr = formatDateInTimeZone(now, user.timeZone);
-    const rangeEnd = addDaysToDateString(todayStr, 6);
 
-    // Ensure active medicines have scheduled doses generated for today..+6 days
-    let generated: DoseRecord[] = [];
-    for (const med of loaded.medicines) {
-      if (med.status === 'active') {
-        const created = generateDosesForMedicine(
-          med,
-          todayStr,
-          rangeEnd,
-          [...loaded.doses, ...generated],
-          nowIso,
-          user.timeZone,
-          todayStr,
-        );
-        generated = [...generated, ...created];
-      }
-    }
-
-    const mergedDoses = [...loaded.doses, ...generated];
-    const evaluated = evaluateDueAndMissedDoses(
-      mergedDoses,
-      nowIso,
-      loaded.settings.missedGracePeriodMinutes,
-    );
-
-    const startupNotifications: AppNotification[] = [];
-    for (const d of evaluated.newlyDue) {
-      if (!notifiedDoseIdsRef.current.has(d.doseRecordId)) {
-        notifiedDoseIdsRef.current.add(d.doseRecordId);
-        startupNotifications.push({
-          notificationId: generateId('ntf'),
-          userId: user.uid,
-          title: `${d.medicineName} is due`,
-          message: `${d.dosageSummary} scheduled for ${d.scheduledTime}.`,
-          type: 'reminder',
-          read: false,
-          doseRecordId: d.doseRecordId,
-          medicineId: d.medicineId,
-          createdAt: nowIso,
-        });
-      }
-    }
-    const inventoryNotifs = collectInventoryNotifications(
-      loaded.medicines,
-      [...startupNotifications, ...loaded.notifications],
-      todayStr,
-      user.uid,
-      nowIso,
-    );
-
-    const hydrated: UserWorkspaceData = {
-      ...loaded,
-      doses: evaluated.updatedDoses,
-      notifications: [...startupNotifications, ...inventoryNotifs, ...loaded.notifications].slice(0, 60),
-    };
-    saveWorkspaceData(user.uid, hydrated);
-    setWorkspace(hydrated);
+    const localLoaded = loadWorkspaceData(uid) || createEmptyWorkspace(uid);
+    const localResult = hydrateAndEvaluate(uid, localLoaded, userTimeZoneRef.current);
+    saveWorkspaceData(uid, localResult.hydrated);
+    workspaceRef.current = localResult.hydrated;
+    setWorkspace(localResult.hydrated);
     setLoading(false);
-  }, [authReady, user]);
+
+    let unsubscribeCloud = () => {};
+
+    void (async () => {
+      const cloudRes = await loadCloudWorkspace(uid);
+      if (cancelled) return;
+
+      const mergedSource = mergeCloudAndLocalWorkspace(
+        cloudRes.workspace,
+        loadWorkspaceData(uid),
+        cloudRes.existsInCloud,
+      );
+      const cloudResult = hydrateAndEvaluate(uid, mergedSource, userTimeZoneRef.current);
+
+      saveWorkspaceData(uid, cloudResult.hydrated);
+      workspaceRef.current = cloudResult.hydrated;
+      setWorkspace(cloudResult.hydrated);
+
+      if (!cloudRes.existsInCloud) {
+        if (workspaceHasAnyData(localLoaded)) {
+          await syncSettingsToDb(uid, cloudResult.hydrated.settings);
+          for (const med of cloudResult.hydrated.medicines) {
+            await upsertSubcollectionDoc(uid, 'medicines', med.medicineId, med);
+          }
+          await syncDosesAndNotificationsToDb(
+            uid,
+            cloudResult.hydrated.doses,
+            cloudResult.hydrated.notifications,
+          );
+          for (const rx of cloudResult.hydrated.prescriptions) {
+            await upsertSubcollectionDoc(
+              uid,
+              'prescriptions',
+              rx.prescriptionId,
+              sanitizePrescriptionForDb(rx),
+            );
+          }
+          for (const hr of cloudResult.hydrated.healthRecords) {
+            await upsertSubcollectionDoc(uid, 'healthRecords', hr.recordId, hr);
+          }
+          await syncEmergencyContactsToDb(uid, cloudResult.hydrated.emergencyContacts);
+          for (const cg of cloudResult.hydrated.caregivers) {
+            await syncCaregiverAndAuditToDb(uid, cg);
+          }
+          for (const aud of cloudResult.hydrated.caregiverAudit) {
+            await upsertSubcollectionDoc(uid, 'caregiverAudit', aud.auditId, aud);
+          }
+        } else {
+          await syncSettingsToDb(uid, cloudResult.hydrated.settings);
+        }
+      } else if (cloudResult.changedDoses.length > 0 || cloudResult.newNotifs.length > 0) {
+        await syncDosesAndNotificationsToDb(uid, cloudResult.changedDoses, cloudResult.newNotifs);
+      }
+
+      if (cancelled) return;
+
+      unsubscribeCloud = subscribeCloudWorkspace(uid, (patch) => {
+        if (cancelled) return;
+        const current = workspaceRef.current || createEmptyWorkspace(uid);
+        let nextPrescriptions = patch.prescriptions ?? current.prescriptions;
+        if (patch.prescriptions) {
+          const prevById = new Map(current.prescriptions.map((p) => [p.prescriptionId, p]));
+          nextPrescriptions = patch.prescriptions.map((p) => {
+            if (p.fileUrl || p.fileDataUrl) return p;
+            const existing = prevById.get(p.prescriptionId);
+            return existing?.fileDataUrl ? { ...p, fileDataUrl: existing.fileDataUrl } : p;
+          });
+        }
+        const next: UserWorkspaceData = {
+          ...current,
+          ...patch,
+          prescriptions: nextPrescriptions,
+        };
+        saveWorkspaceData(uid, next);
+        workspaceRef.current = next;
+        setWorkspace(next);
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubscribeCloud();
+    };
+  }, [authReady, uid, hydrateAndEvaluate]);
+
+  const syncWorkspaceNow = useCallback(async () => {
+    if (!uid) return;
+    const cloudRes = await loadCloudWorkspace(uid);
+    const merged = mergeCloudAndLocalWorkspace(
+      cloudRes.workspace,
+      workspaceRef.current || loadWorkspaceData(uid),
+      cloudRes.existsInCloud,
+    );
+    const result = hydrateAndEvaluate(uid, merged, userTimeZoneRef.current);
+    saveWorkspaceData(uid, result.hydrated);
+    workspaceRef.current = result.hydrated;
+    setWorkspace(result.hydrated);
+    if (result.changedDoses.length > 0 || result.newNotifs.length > 0) {
+      await syncDosesAndNotificationsToDb(uid, result.changedDoses, result.newNotifs);
+    }
+    pushToast({ type: 'success', title: 'Cloud database synced' });
+  }, [uid, hydrateAndEvaluate, pushToast]);
 
   // Apply theme class to document root
   useEffect(() => {
@@ -202,15 +362,14 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
 
   const persistWorkspace = useCallback(
     (updater: (prev: UserWorkspaceData) => UserWorkspaceData) => {
-      if (!user) return;
-      setWorkspace((prev) => {
-        const base = prev || createEmptyWorkspace(user.uid);
-        const next = updater(base);
-        saveWorkspaceData(user.uid, next);
-        return next;
-      });
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const next = updater(base);
+      saveWorkspaceData(uid, next);
+      workspaceRef.current = next;
+      setWorkspace(next);
     },
-    [user],
+    [uid],
   );
 
   const notifyCaregiversOfMissedDose = useCallback(
@@ -264,23 +423,25 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
 
   // Foreground reminder + inventory check loop (immediate + every 15s + tab focus)
   useEffect(() => {
-    if (!user || !workspace) return;
+    if (!uid || !workspace) return;
 
     const runCheck = () => {
+      const current = workspaceRef.current;
+      if (!current) return;
       const now = new Date();
       const nowIso = now.toISOString();
-      const todayStr = formatDateInTimeZone(now, user.timeZone);
+      const todayStr = formatDateInTimeZone(now, userTimeZoneRef.current);
       const { updatedDoses, newlyDue, newlyMissed } = evaluateDueAndMissedDoses(
-        workspace.doses,
+        current.doses,
         nowIso,
-        workspace.settings.missedGracePeriodMinutes,
+        current.settings.missedGracePeriodMinutes,
       );
 
       const inventoryNotifs = collectInventoryNotifications(
-        workspace.medicines,
-        workspace.notifications,
+        current.medicines,
+        current.notifications,
         todayStr,
-        user.uid,
+        uid,
         nowIso,
       );
 
@@ -291,7 +452,7 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             notifiedDoseIdsRef.current.add(d.doseRecordId);
             newNotifs.push({
               notificationId: generateId('ntf'),
-              userId: user.uid,
+              userId: uid,
               title: `${d.medicineName} is due`,
               message: `${d.dosageSummary} scheduled for ${d.scheduledTime}.`,
               type: 'reminder',
@@ -305,7 +466,7 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         for (const d of newlyMissed) {
           newNotifs.push({
             notificationId: generateId('ntf'),
-            userId: user.uid,
+            userId: uid,
             title: `Missed dose: ${d.medicineName}`,
             message: `Scheduled for ${d.scheduledTime} on ${d.scheduledDate}.`,
             type: 'missed',
@@ -314,10 +475,10 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             medicineId: d.medicineId,
             createdAt: nowIso,
           });
-          if (workspace.settings.browserNotificationsEnabled) {
+          if (current.settings.browserNotificationsEnabled) {
             void dispatchSystemNotification(buildMissedDoseNotificationPayload(d));
           }
-          void notifyCaregiversOfMissedDose(d, workspace);
+          void notifyCaregiversOfMissedDose(d, current);
         }
 
         if (newlyDue.length > 0 || newlyMissed.length > 0 || newNotifs.length > 0) {
@@ -326,11 +487,12 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             doses: updatedDoses,
             notifications: [...newNotifs, ...prev.notifications].slice(0, 60),
           }));
+          void syncDosesAndNotificationsToDb(uid, [...newlyDue, ...newlyMissed], newNotifs);
         }
 
-        if (newlyDue.length > 0 && workspace.settings.remindersEnabled) {
+        if (newlyDue.length > 0 && current.settings.remindersEnabled) {
           setActiveReminderDoseId(newlyDue[0].doseRecordId);
-          triggerSoundAndVoice(newlyDue[0], workspace.settings);
+          triggerSoundAndVoice(newlyDue[0], current.settings);
         }
       }
     };
@@ -344,89 +506,92 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [user, workspace, persistWorkspace, notifyCaregiversOfMissedDose, triggerSoundAndVoice]);
+  }, [uid, workspace, persistWorkspace, notifyCaregiversOfMissedDose, triggerSoundAndVoice]);
 
   const addMedicine = useCallback(
     (input: Omit<Medicine, 'medicineId' | 'userId' | 'createdAt' | 'updatedAt'>): Medicine => {
       const now = new Date();
       const nowIso = now.toISOString();
       const medicineId = generateId('med');
+      const activeUid = uid!;
       const newMed: Medicine = {
         ...input,
         medicineId,
-        userId: user!.uid,
+        userId: activeUid,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const todayStr = formatDateInTimeZone(now, user?.timeZone);
+      const todayStr = formatDateInTimeZone(now, userTimeZoneRef.current);
       const rangeEnd = addDaysToDateString(todayStr, 6);
 
-      persistWorkspace((prev) => {
-        const generated = generateDosesForMedicine(
-          newMed,
-          todayStr,
-          rangeEnd,
-          prev.doses,
-          nowIso,
-          user?.timeZone,
-        );
-        return {
-          ...prev,
-          medicines: [newMed, ...prev.medicines],
-          doses: [...prev.doses, ...generated],
-        };
-      });
+      const base = workspaceRef.current || createEmptyWorkspace(activeUid);
+      const generated = generateDosesForMedicine(
+        newMed,
+        todayStr,
+        rangeEnd,
+        base.doses,
+        nowIso,
+        userTimeZoneRef.current,
+      );
+
+      persistWorkspace((prev) => ({
+        ...prev,
+        medicines: [newMed, ...prev.medicines],
+        doses: [...prev.doses, ...generated],
+      }));
+      void syncMedicineAndDosesToDb(activeUid, newMed, generated);
+
       pushToast({ type: 'success', title: `${newMed.medicineName} added`, description: 'Scheduled doses generated.' });
       return newMed;
     },
-    [user, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const updateMedicine = useCallback(
     (medicineId: string, patch: Partial<Medicine>) => {
+      if (!uid) return;
       const now = new Date();
       const nowIso = now.toISOString();
-      const todayStr = formatDateInTimeZone(now, user?.timeZone);
+      const todayStr = formatDateInTimeZone(now, userTimeZoneRef.current);
       const rangeEnd = addDaysToDateString(todayStr, 6);
 
-      persistWorkspace((prev) => {
-        const nextMeds = prev.medicines.map((m) =>
-          m.medicineId === medicineId ? { ...m, ...patch, updatedAt: nowIso } : m,
-        );
-        const updatedMed = nextMeds.find((m) => m.medicineId === medicineId);
-        if (!updatedMed) return prev;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const existingMed = base.medicines.find((m) => m.medicineId === medicineId);
+      if (!existingMed) return;
+      const updatedMed: Medicine = { ...existingMed, ...patch, updatedAt: nowIso };
 
-        // Preserve all historical doses (past dates or already resolved doses)
-        // Only regenerate future unresolved doses >= todayStr if schedule changed
-        const preservedDoses = prev.doses.filter((d) => {
-          if (d.medicineId !== medicineId) return true;
-          if (d.scheduledDate < todayStr) return true;
-          if (d.status === 'taken' || d.status === 'missed' || d.status === 'skipped') return true;
-          return false;
-        });
-
-        const futureDoses =
-          updatedMed.status === 'active'
-            ? generateDosesForMedicine(
-                updatedMed,
-                todayStr,
-                rangeEnd,
-                preservedDoses,
-                nowIso,
-                user?.timeZone,
-                todayStr,
-              )
-            : [];
-
-        return {
-          ...prev,
-          medicines: nextMeds,
-          doses: [...preservedDoses, ...futureDoses],
-        };
+      const removedDoseIds: string[] = [];
+      const preservedDoses = base.doses.filter((d) => {
+        if (d.medicineId !== medicineId) return true;
+        if (d.scheduledDate < todayStr) return true;
+        if (d.status === 'taken' || d.status === 'missed' || d.status === 'skipped') return true;
+        removedDoseIds.push(d.doseRecordId);
+        return false;
       });
+
+      const futureDoses =
+        updatedMed.status === 'active'
+          ? generateDosesForMedicine(
+              updatedMed,
+              todayStr,
+              rangeEnd,
+              preservedDoses,
+              nowIso,
+              userTimeZoneRef.current,
+              todayStr,
+            )
+          : [];
+
+      persistWorkspace((prev) => ({
+        ...prev,
+        medicines: prev.medicines.map((m) => (m.medicineId === medicineId ? updatedMed : m)),
+        doses: [...preservedDoses, ...futureDoses],
+      }));
+
+      void syncMedicineAndDosesToDb(uid, updatedMed, futureDoses, removedDoseIds);
       pushToast({ type: 'success', title: 'Medicine updated', description: 'Past dose history was preserved.' });
     },
-    [user?.timeZone, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const setMedicineStatus = useCallback(
@@ -438,10 +603,23 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
 
   const deleteMedicine = useCallback(
     (medicineId: string) => {
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const removedDoseIds: string[] = [];
+      for (const d of base.doses) {
+        if (
+          d.medicineId === medicineId &&
+          d.status !== 'taken' &&
+          d.status !== 'missed' &&
+          d.status !== 'skipped'
+        ) {
+          removedDoseIds.push(d.doseRecordId);
+        }
+      }
+
       persistWorkspace((prev) => ({
         ...prev,
         medicines: prev.medicines.filter((m) => m.medicineId !== medicineId),
-        // Remove upcoming unresolved doses for deleted medicine; keep taken/missed history intact or clean?
         doses: prev.doses.filter(
           (d) =>
             d.medicineId !== medicineId ||
@@ -450,160 +628,179 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
             d.status === 'skipped',
         ),
       }));
+      void deleteMedicineAndDosesFromDb(uid, medicineId, removedDoseIds);
       pushToast({ type: 'info', title: 'Medicine removed' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const restockMedicine = useCallback(
     (medicineId: string, addedQuantity: number) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.medicines.find((m) => m.medicineId === medicineId);
+      if (!target) return;
+      const updatedMed: Medicine = {
+        ...target,
+        remainingQuantity: (target.remainingQuantity ?? 0) + addedQuantity,
+        updatedAt: nowIso,
+      };
       persistWorkspace((prev) => ({
         ...prev,
-        medicines: prev.medicines.map((m) => {
-          if (m.medicineId !== medicineId) return m;
-          const nextQty = (m.remainingQuantity ?? 0) + addedQuantity;
-          return { ...m, remainingQuantity: nextQty, updatedAt: nowIso };
-        }),
+        medicines: prev.medicines.map((m) => (m.medicineId === medicineId ? updatedMed : m)),
       }));
+      void upsertSubcollectionDoc(uid, 'medicines', medicineId, updatedMed);
       pushToast({ type: 'success', title: 'Refill quantity updated' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const markDoseTaken = useCallback(
     (doseRecordId: string, notes?: string) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
-      let alreadyRecorded = false;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.doses.find((d) => d.doseRecordId === doseRecordId);
+      if (!target || target.status === 'taken') return;
 
-      persistWorkspace((prev) => {
-        const target = prev.doses.find((d) => d.doseRecordId === doseRecordId);
-        if (!target || target.status === 'taken') {
-          alreadyRecorded = true;
-          return prev;
+      const updatedDose: DoseRecord = {
+        ...target,
+        status: 'taken',
+        takenAt: nowIso,
+        snoozedUntil: undefined,
+        notes: notes ?? target.notes,
+        updatedAt: nowIso,
+      };
+
+      let updatedMed: Medicine | undefined;
+      let refillNotif: AppNotification | undefined;
+
+      const nextMeds = base.medicines.map((m) => {
+        if (m.medicineId !== target.medicineId) return m;
+        if (typeof m.remainingQuantity !== 'number') return m;
+        const nextQty = Math.max(0, m.remainingQuantity - 1);
+        const threshold = m.refillThreshold ?? 5;
+        if (nextQty <= threshold && m.remainingQuantity > threshold) {
+          refillNotif = {
+            notificationId: generateId('ntf'),
+            userId: m.userId,
+            title: `Refill reminder: ${m.medicineName}`,
+            message: `${nextQty} remaining (threshold: ${threshold}).`,
+            type: 'refill',
+            read: false,
+            medicineId: m.medicineId,
+            createdAt: nowIso,
+          };
         }
-
-        const nextDoses = prev.doses.map((d) =>
-          d.doseRecordId === doseRecordId
-            ? {
-                ...d,
-                status: 'taken' as const,
-                takenAt: nowIso,
-                snoozedUntil: undefined,
-                notes: notes ?? d.notes,
-                updatedAt: nowIso,
-              }
-            : d,
-        );
-
-        const newNotifs: AppNotification[] = [];
-        const nextMeds = prev.medicines.map((m) => {
-          if (m.medicineId !== target.medicineId) return m;
-          if (typeof m.remainingQuantity !== 'number') return m;
-          const nextQty = Math.max(0, m.remainingQuantity - 1);
-          const threshold = m.refillThreshold ?? 5;
-          if (nextQty <= threshold && m.remainingQuantity > threshold) {
-            newNotifs.push({
-              notificationId: generateId('ntf'),
-              userId: m.userId,
-              title: `Refill reminder: ${m.medicineName}`,
-              message: `${nextQty} remaining (threshold: ${threshold}).`,
-              type: 'refill',
-              read: false,
-              medicineId: m.medicineId,
-              createdAt: nowIso,
-            });
-          }
-          return { ...m, remainingQuantity: nextQty, updatedAt: nowIso };
-        });
-
-        return {
-          ...prev,
-          doses: nextDoses,
-          medicines: nextMeds,
-          notifications: [...newNotifs, ...prev.notifications].slice(0, 60),
-        };
+        updatedMed = { ...m, remainingQuantity: nextQty, updatedAt: nowIso };
+        return updatedMed;
       });
 
-      if (!alreadyRecorded) {
-        if (activeReminderDoseId === doseRecordId) {
-          setActiveReminderDoseId(null);
-        }
-        pushToast({ type: 'success', title: 'Dose marked as taken' });
+      persistWorkspace((prev) => ({
+        ...prev,
+        doses: prev.doses.map((d) => (d.doseRecordId === doseRecordId ? updatedDose : d)),
+        medicines: nextMeds,
+        notifications: (refillNotif ? [refillNotif, ...prev.notifications] : prev.notifications).slice(
+          0,
+          60,
+        ),
+      }));
+
+      void syncDoseUpdateToDb(uid, updatedDose, updatedMed, refillNotif);
+
+      if (activeReminderDoseId === doseRecordId) {
+        setActiveReminderDoseId(null);
       }
+      pushToast({ type: 'success', title: 'Dose marked as taken' });
     },
-    [persistWorkspace, activeReminderDoseId, pushToast],
+    [uid, persistWorkspace, activeReminderDoseId, pushToast],
   );
 
   const markDoseMissed = useCallback(
     (doseRecordId: string, notes?: string) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
-      persistWorkspace((prev) => {
-        const target = prev.doses.find((d) => d.doseRecordId === doseRecordId);
-        if (!target || target.status === 'taken' || target.status === 'missed') {
-          return prev;
-        }
-        const updatedDose: DoseRecord = {
-          ...target,
-          status: 'missed',
-          snoozedUntil: undefined,
-          notes: notes ?? target.notes,
-          updatedAt: nowIso,
-        };
-        void notifyCaregiversOfMissedDose(updatedDose, prev);
-        return {
-          ...prev,
-          doses: prev.doses.map((d) => (d.doseRecordId === doseRecordId ? updatedDose : d)),
-        };
-      });
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.doses.find((d) => d.doseRecordId === doseRecordId);
+      if (!target || target.status === 'taken' || target.status === 'missed') return;
+
+      const updatedDose: DoseRecord = {
+        ...target,
+        status: 'missed',
+        snoozedUntil: undefined,
+        notes: notes ?? target.notes,
+        updatedAt: nowIso,
+      };
+
+      void notifyCaregiversOfMissedDose(updatedDose, base);
+      persistWorkspace((prev) => ({
+        ...prev,
+        doses: prev.doses.map((d) => (d.doseRecordId === doseRecordId ? updatedDose : d)),
+      }));
+      void syncDoseUpdateToDb(uid, updatedDose);
+
       if (activeReminderDoseId === doseRecordId) {
         setActiveReminderDoseId(null);
       }
       pushToast({ type: 'warning', title: 'Dose marked as missed' });
     },
-    [persistWorkspace, activeReminderDoseId, notifyCaregiversOfMissedDose, pushToast],
+    [uid, persistWorkspace, activeReminderDoseId, notifyCaregiversOfMissedDose, pushToast],
   );
 
   const markDoseSkipped = useCallback(
     (doseRecordId: string, notes?: string) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.doses.find((d) => d.doseRecordId === doseRecordId);
+      if (!target || target.status === 'taken') return;
+
+      const updatedDose: DoseRecord = {
+        ...target,
+        status: 'skipped',
+        notes: notes ?? target.notes,
+        updatedAt: nowIso,
+      };
       persistWorkspace((prev) => ({
         ...prev,
-        doses: prev.doses.map((d) =>
-          d.doseRecordId === doseRecordId && d.status !== 'taken'
-            ? { ...d, status: 'skipped' as const, notes: notes ?? d.notes, updatedAt: nowIso }
-            : d,
-        ),
+        doses: prev.doses.map((d) => (d.doseRecordId === doseRecordId ? updatedDose : d)),
       }));
+      void syncDoseUpdateToDb(uid, updatedDose);
+
       if (activeReminderDoseId === doseRecordId) {
         setActiveReminderDoseId(null);
       }
       pushToast({ type: 'info', title: 'Dose marked as skipped' });
     },
-    [persistWorkspace, activeReminderDoseId, pushToast],
+    [uid, persistWorkspace, activeReminderDoseId, pushToast],
   );
 
   const snoozeDose = useCallback(
     (doseRecordId: string, minutes?: number) => {
-      const duration = minutes ?? workspace?.settings.snoozeDurationMinutes ?? 10;
+      if (!uid) return;
+      const duration = minutes ?? workspaceRef.current?.settings.snoozeDurationMinutes ?? 10;
       const now = new Date();
       const nowIso = now.toISOString();
       const snoozedUntil = new Date(now.getTime() + duration * 60 * 1000).toISOString();
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.doses.find((d) => d.doseRecordId === doseRecordId);
+      if (!target || target.status === 'taken') return;
+
+      const updatedDose: DoseRecord = {
+        ...target,
+        status: 'snoozed',
+        snoozedUntil,
+        snoozeCount: target.snoozeCount + 1,
+        updatedAt: nowIso,
+      };
 
       persistWorkspace((prev) => ({
         ...prev,
-        doses: prev.doses.map((d) =>
-          d.doseRecordId === doseRecordId && d.status !== 'taken'
-            ? {
-                ...d,
-                status: 'snoozed' as const,
-                snoozedUntil,
-                snoozeCount: d.snoozeCount + 1,
-                updatedAt: nowIso,
-              }
-            : d,
-        ),
+        doses: prev.doses.map((d) => (d.doseRecordId === doseRecordId ? updatedDose : d)),
       }));
+      void syncDoseUpdateToDb(uid, updatedDose);
+
       if (activeReminderDoseId === doseRecordId) {
         setActiveReminderDoseId(null);
       }
@@ -613,7 +810,7 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         description: `We'll remind you again at ${new Date(snoozedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
       });
     },
-    [workspace?.settings.snoozeDurationMinutes, persistWorkspace, activeReminderDoseId, pushToast],
+    [uid, persistWorkspace, activeReminderDoseId, pushToast],
   );
 
   const triggerReminderModal = useCallback(
@@ -632,133 +829,185 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
 
   const addPrescription = useCallback(
     (input: Omit<Prescription, 'prescriptionId' | 'userId' | 'uploadedAt'>): Prescription => {
+      const activeUid = uid!;
       const newRx: Prescription = {
         ...input,
         prescriptionId: generateId('rx'),
-        userId: user!.uid,
+        userId: activeUid,
         uploadedAt: new Date().toISOString(),
       };
       persistWorkspace((prev) => ({
         ...prev,
         prescriptions: [newRx, ...prev.prescriptions],
       }));
+      void uploadAndSavePrescriptionToDb(activeUid, newRx).then((savedRx) => {
+        if (savedRx.fileUrl || savedRx.storagePath) {
+          persistWorkspace((prev) => ({
+            ...prev,
+            prescriptions: prev.prescriptions.map((p) =>
+              p.prescriptionId === savedRx.prescriptionId ? savedRx : p,
+            ),
+          }));
+        }
+      });
       pushToast({ type: 'success', title: 'Prescription saved securely' });
       return newRx;
     },
-    [user, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const updatePrescription = useCallback(
     (prescriptionId: string, patch: Partial<Prescription>) => {
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.prescriptions.find((p) => p.prescriptionId === prescriptionId);
+      if (!target) return;
+      const updated = { ...target, ...patch };
       persistWorkspace((prev) => ({
         ...prev,
         prescriptions: prev.prescriptions.map((p) =>
-          p.prescriptionId === prescriptionId ? { ...p, ...patch } : p,
+          p.prescriptionId === prescriptionId ? updated : p,
         ),
       }));
+      void upsertSubcollectionDoc(
+        uid,
+        'prescriptions',
+        prescriptionId,
+        sanitizePrescriptionForDb(updated),
+      );
       pushToast({ type: 'success', title: 'Prescription updated' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const deletePrescription = useCallback(
     (prescriptionId: string) => {
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.prescriptions.find((p) => p.prescriptionId === prescriptionId);
       persistWorkspace((prev) => ({
         ...prev,
         prescriptions: prev.prescriptions.filter((p) => p.prescriptionId !== prescriptionId),
       }));
+      if (target) {
+        void deletePrescriptionFromDb(uid, target);
+      } else {
+        void deleteSubcollectionDoc(uid, 'prescriptions', prescriptionId);
+      }
       pushToast({ type: 'info', title: 'Prescription deleted' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const addHealthRecord = useCallback(
     (input: Omit<HealthRecord, 'recordId' | 'userId' | 'createdAt'>): HealthRecord => {
+      const activeUid = uid!;
       const record: HealthRecord = {
         ...input,
         recordId: generateId('hr'),
-        userId: user!.uid,
+        userId: activeUid,
         createdAt: new Date().toISOString(),
       };
       persistWorkspace((prev) => ({
         ...prev,
         healthRecords: [record, ...prev.healthRecords],
       }));
+      void upsertSubcollectionDoc(activeUid, 'healthRecords', record.recordId, record);
       pushToast({ type: 'success', title: 'Health reading recorded' });
       return record;
     },
-    [user, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const updateHealthRecord = useCallback(
     (recordId: string, patch: Partial<HealthRecord>) => {
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.healthRecords.find((r) => r.recordId === recordId);
+      if (!target) return;
+      const updated = { ...target, ...patch };
       persistWorkspace((prev) => ({
         ...prev,
-        healthRecords: prev.healthRecords.map((r) =>
-          r.recordId === recordId ? { ...r, ...patch } : r,
-        ),
+        healthRecords: prev.healthRecords.map((r) => (r.recordId === recordId ? updated : r)),
       }));
+      void upsertSubcollectionDoc(uid, 'healthRecords', recordId, updated);
       pushToast({ type: 'success', title: 'Health record updated' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const deleteHealthRecord = useCallback(
     (recordId: string) => {
+      if (!uid) return;
       persistWorkspace((prev) => ({
         ...prev,
         healthRecords: prev.healthRecords.filter((r) => r.recordId !== recordId),
       }));
+      void deleteSubcollectionDoc(uid, 'healthRecords', recordId);
       pushToast({ type: 'info', title: 'Health record deleted' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const addEmergencyContact = useCallback(
     (input: Omit<EmergencyContact, 'contactId' | 'userId' | 'createdAt'>) => {
+      const activeUid = uid!;
       const contact: EmergencyContact = {
         ...input,
         contactId: generateId('ec'),
-        userId: user!.uid,
+        userId: activeUid,
         createdAt: new Date().toISOString(),
       };
+      const base = workspaceRef.current || createEmptyWorkspace(activeUid);
+      const nextContacts = [
+        contact,
+        ...base.emergencyContacts.map((c) => (input.isPrimary ? { ...c, isPrimary: false } : c)),
+      ];
       persistWorkspace((prev) => ({
         ...prev,
-        emergencyContacts: [
-          contact,
-          ...prev.emergencyContacts.map((c) =>
-            input.isPrimary ? { ...c, isPrimary: false } : c,
-          ),
-        ],
+        emergencyContacts: nextContacts,
       }));
+      void syncEmergencyContactsToDb(
+        activeUid,
+        input.isPrimary ? nextContacts : [contact],
+      );
       pushToast({ type: 'success', title: 'Emergency contact saved' });
     },
-    [user, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const updateEmergencyContact = useCallback(
     (contactId: string, patch: Partial<EmergencyContact>) => {
+      if (!uid) return;
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const nextContacts = base.emergencyContacts.map((c) => {
+        if (c.contactId === contactId) return { ...c, ...patch };
+        return patch.isPrimary ? { ...c, isPrimary: false } : c;
+      });
       persistWorkspace((prev) => ({
         ...prev,
-        emergencyContacts: prev.emergencyContacts.map((c) => {
-          if (c.contactId === contactId) return { ...c, ...patch };
-          return patch.isPrimary ? { ...c, isPrimary: false } : c;
-        }),
+        emergencyContacts: nextContacts,
       }));
+      const changed = patch.isPrimary
+        ? nextContacts
+        : nextContacts.filter((c) => c.contactId === contactId);
+      void syncEmergencyContactsToDb(uid, changed);
       pushToast({ type: 'success', title: 'Emergency contact updated' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const deleteEmergencyContact = useCallback(
     (contactId: string) => {
+      if (!uid) return;
       persistWorkspace((prev) => ({
         ...prev,
         emergencyContacts: prev.emergencyContacts.filter((c) => c.contactId !== contactId),
       }));
+      void deleteSubcollectionDoc(uid, 'emergencyContacts', contactId);
       pushToast({ type: 'info', title: 'Emergency contact removed' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const inviteCaregiver = useCallback(
@@ -768,11 +1017,12 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       relationship: string;
       permissions: CaregiverPermissions;
     }): CaregiverAccess => {
+      const activeUid = uid!;
       const nowIso = new Date().toISOString();
       const inviteCode = `MC-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
       const entry: CaregiverAccess = {
         caregiverId: generateId('cg'),
-        userId: user!.uid,
+        userId: activeUid,
         name: input.name.trim(),
         email: input.email.trim().toLowerCase(),
         relationship: input.relationship.trim(),
@@ -784,12 +1034,14 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
       };
       const audit: CaregiverAuditEntry = {
         auditId: generateId('aud'),
-        userId: user!.uid,
+        userId: activeUid,
         caregiverName: entry.name,
-        action: `Caregiver invited with ${Object.entries(input.permissions)
-          .filter(([, v]) => v)
-          .map(([k]) => k)
-          .join(', ') || 'minimal'} permissions`,
+        action: `Caregiver invited with ${
+          Object.entries(input.permissions)
+            .filter(([, v]) => v)
+            .map(([k]) => k)
+            .join(', ') || 'minimal'
+        } permissions`,
         timestamp: nowIso,
       };
       persistWorkspace((prev) => ({
@@ -797,105 +1049,123 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         caregivers: [entry, ...prev.caregivers],
         caregiverAudit: [audit, ...prev.caregiverAudit].slice(0, 50),
       }));
+      void syncCaregiverAndAuditToDb(activeUid, entry, audit);
       pushToast({ type: 'success', title: `Caregiver access granted to ${entry.name}` });
       return entry;
     },
-    [user, persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const updateCaregiverPermissions = useCallback(
     (caregiverId: string, permissions: CaregiverPermissions) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
-      persistWorkspace((prev) => {
-        const target = prev.caregivers.find((c) => c.caregiverId === caregiverId);
-        const audit: CaregiverAuditEntry[] = target
-          ? [
-              {
-                auditId: generateId('aud'),
-                userId: prev.settings.userId,
-                caregiverName: target.name,
-                action: 'Updated caregiver permission settings',
-                timestamp: nowIso,
-              },
-              ...prev.caregiverAudit,
-            ].slice(0, 50)
-          : prev.caregiverAudit;
-        return {
-          ...prev,
-          caregivers: prev.caregivers.map((c) =>
-            c.caregiverId === caregiverId ? { ...c, permissions, updatedAt: nowIso } : c,
-          ),
-          caregiverAudit: audit,
-        };
-      });
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.caregivers.find((c) => c.caregiverId === caregiverId);
+      if (!target) return;
+      const updatedCaregiver: CaregiverAccess = {
+        ...target,
+        permissions,
+        updatedAt: nowIso,
+      };
+      const audit: CaregiverAuditEntry = {
+        auditId: generateId('aud'),
+        userId: uid,
+        caregiverName: target.name,
+        action: 'Updated caregiver permission settings',
+        timestamp: nowIso,
+      };
+      persistWorkspace((prev) => ({
+        ...prev,
+        caregivers: prev.caregivers.map((c) =>
+          c.caregiverId === caregiverId ? updatedCaregiver : c,
+        ),
+        caregiverAudit: [audit, ...prev.caregiverAudit].slice(0, 50),
+      }));
+      void syncCaregiverAndAuditToDb(uid, updatedCaregiver, audit);
       pushToast({ type: 'success', title: 'Caregiver permissions updated' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const revokeCaregiver = useCallback(
     (caregiverId: string) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
-      persistWorkspace((prev) => {
-        const target = prev.caregivers.find((c) => c.caregiverId === caregiverId);
-        const audit: CaregiverAuditEntry[] = target
-          ? [
-              {
-                auditId: generateId('aud'),
-                userId: prev.settings.userId,
-                caregiverName: target.name,
-                action: 'Revoked caregiver access immediately',
-                timestamp: nowIso,
-              },
-              ...prev.caregiverAudit,
-            ].slice(0, 50)
-          : prev.caregiverAudit;
-        return {
-          ...prev,
-          caregivers: prev.caregivers.map((c) =>
-            c.caregiverId === caregiverId ? { ...c, status: 'revoked' as const, updatedAt: nowIso } : c,
-          ),
-          caregiverAudit: audit,
-        };
-      });
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const target = base.caregivers.find((c) => c.caregiverId === caregiverId);
+      if (!target) return;
+      const updatedCaregiver: CaregiverAccess = {
+        ...target,
+        status: 'revoked',
+        updatedAt: nowIso,
+      };
+      const audit: CaregiverAuditEntry = {
+        auditId: generateId('aud'),
+        userId: uid,
+        caregiverName: target.name,
+        action: 'Revoked caregiver access immediately',
+        timestamp: nowIso,
+      };
+      persistWorkspace((prev) => ({
+        ...prev,
+        caregivers: prev.caregivers.map((c) =>
+          c.caregiverId === caregiverId ? updatedCaregiver : c,
+        ),
+        caregiverAudit: [audit, ...prev.caregiverAudit].slice(0, 50),
+      }));
+      void syncCaregiverAndAuditToDb(uid, updatedCaregiver, audit);
       pushToast({ type: 'info', title: 'Caregiver access revoked' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const markNotificationRead = useCallback(
     (notificationId: string) => {
+      if (!uid) return;
       persistWorkspace((prev) => ({
         ...prev,
         notifications: prev.notifications.map((n) =>
           n.notificationId === notificationId ? { ...n, read: true } : n,
         ),
       }));
+      void markNotificationsReadInDb(uid, [notificationId]);
     },
-    [persistWorkspace],
+    [uid, persistWorkspace],
   );
 
   const markAllNotificationsRead = useCallback(() => {
+    if (!uid) return;
+    const unreadIds = (workspaceRef.current?.notifications || [])
+      .filter((n) => !n.read)
+      .map((n) => n.notificationId);
     persistWorkspace((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
     }));
-  }, [persistWorkspace]);
+    if (unreadIds.length > 0) {
+      void markNotificationsReadInDb(uid, unreadIds);
+    }
+  }, [uid, persistWorkspace]);
 
   const updateSettings = useCallback(
     (patch: Partial<UserSettings>) => {
+      if (!uid) return;
       const nowIso = new Date().toISOString();
+      const base = workspaceRef.current || createEmptyWorkspace(uid);
+      const nextSettings: UserSettings = {
+        ...base.settings,
+        ...patch,
+        updatedAt: nowIso,
+      };
       persistWorkspace((prev) => ({
         ...prev,
-        settings: {
-          ...prev.settings,
-          ...patch,
-          updatedAt: nowIso,
-        },
+        settings: nextSettings,
       }));
+      void syncSettingsToDb(uid, nextSettings);
       pushToast({ type: 'success', title: 'Preferences saved' });
     },
-    [persistWorkspace, pushToast],
+    [uid, persistWorkspace, pushToast],
   );
 
   const requestBrowserNotificationPermission = useCallback(async () => {
@@ -935,9 +1205,9 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   }, [updateSettings, pushToast]);
 
   const sendTestNotification = useCallback(async () => {
-    if (!user) return;
+    if (!uid) return;
     const nowIso = new Date().toISOString();
-    const currentSettings = workspace?.settings;
+    const currentSettings = workspaceRef.current?.settings;
 
     if (currentSettings?.soundEnabled) {
       playReminderTone(currentSettings.soundTone);
@@ -963,23 +1233,23 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         })
       : false;
 
+    const testNotif: AppNotification = {
+      notificationId: generateId('ntf'),
+      userId: uid,
+      title: 'Test notification triggered',
+      message: dispatched
+        ? 'System notification and in-app alert center are working.'
+        : 'In-app notification logged. Enable browser permission for desktop/device banners.',
+      type: 'system',
+      read: false,
+      createdAt: nowIso,
+    };
+
     persistWorkspace((prev) => ({
       ...prev,
-      notifications: [
-        {
-          notificationId: generateId('ntf'),
-          userId: user.uid,
-          title: 'Test notification triggered',
-          message: dispatched
-            ? 'System notification and in-app alert center are working.'
-            : 'In-app notification logged. Enable browser permission for desktop/device banners.',
-          type: 'system' as const,
-          read: false,
-          createdAt: nowIso,
-        },
-        ...prev.notifications,
-      ].slice(0, 60),
+      notifications: [testNotif, ...prev.notifications].slice(0, 60),
     }));
+    void upsertSubcollectionDoc(uid, 'notifications', testNotif.notificationId, testNotif);
 
     pushToast({
       type: dispatched ? 'success' : 'info',
@@ -988,7 +1258,7 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
         ? 'Check your desktop or device notification tray.'
         : 'Allow browser notification permission to see OS-level banners.',
     });
-  }, [user, workspace?.settings, updateSettings, persistWorkspace, pushToast]);
+  }, [uid, updateSettings, persistWorkspace, pushToast]);
 
   const activeReminderDose = useMemo(() => {
     if (!activeReminderDoseId || !workspace) return null;
@@ -996,14 +1266,16 @@ export function MediCareProvider({ children }: { children: React.ReactNode }) {
   }, [activeReminderDoseId, workspace]);
 
   const defaultSettings = useMemo(
-    () => createDefaultSettings(user?.uid || 'guest'),
-    [user?.uid],
+    () => createDefaultSettings(uid || 'guest'),
+    [uid],
   );
 
   return (
     <MediCareContext.Provider
       value={{
         loading,
+        dbSyncState,
+        syncWorkspaceNow,
         medicines: workspace?.medicines || [],
         doses: workspace?.doses || [],
         prescriptions: workspace?.prescriptions || [],

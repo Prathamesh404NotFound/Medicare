@@ -23,6 +23,15 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
+import { getDatabase, type Database } from 'firebase/database';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import {
   buildFirebaseConfigFromEnv,
   mapFirebaseAuthError,
   type FirebaseAuthUserPayload,
@@ -39,18 +48,55 @@ const parsedConfig = buildFirebaseConfigFromEnv({
   VITE_FIREBASE_MEASUREMENT_ID: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 });
 
-let firebaseApp: FirebaseApp | null = null;
-let firebaseAuth: Auth | null = null;
+export let firebaseApp: FirebaseApp | null = null;
+export let firebaseAuth: Auth | null = null;
+export let firestoreDb: Firestore | null = null;
+export let realtimeDb: Database | null = null;
+export let firebaseStorage: FirebaseStorage | null = null;
 
 if (parsedConfig.isConfigured && parsedConfig.options) {
   firebaseApp = getApps().length > 0 ? getApp() : initializeApp(parsedConfig.options);
   firebaseAuth = getAuth(firebaseApp);
+
+  try {
+    firestoreDb = initializeFirestore(firebaseApp, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    try {
+      firestoreDb = getFirestore(firebaseApp);
+    } catch {
+      firestoreDb = null;
+    }
+  }
+
+  if (parsedConfig.options.databaseURL) {
+    try {
+      realtimeDb = getDatabase(firebaseApp, parsedConfig.options.databaseURL);
+    } catch {
+      realtimeDb = null;
+    }
+  }
+
+  if (parsedConfig.options.storageBucket) {
+    try {
+      firebaseStorage = getStorage(firebaseApp);
+    } catch {
+      firebaseStorage = null;
+    }
+  }
 }
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const isFirebaseAuthConfigured = Boolean(firebaseAuth);
+export const isFirebaseDbConfigured = Boolean(firestoreDb || realtimeDb);
+export const hasRealtimeDbConfig = Boolean(realtimeDb);
+export const hasStorageConfig = Boolean(firebaseStorage);
+export const firebaseProjectId = parsedConfig.options?.projectId || null;
 
 function currentHostname(): string | undefined {
   return typeof window !== 'undefined' ? window.location.hostname : undefined;

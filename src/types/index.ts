@@ -127,6 +127,8 @@ export interface Prescription {
   fileName: string;
   fileType: 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/jpg' | 'text/plain';
   fileSize: number;
+  fileUrl?: string;
+  storagePath?: string;
   fileDataUrl?: string;
   notes?: string;
   extractedMedicinesNote?: string;

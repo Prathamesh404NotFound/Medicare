@@ -23,6 +23,11 @@ import {
   syncFirebaseDisplayName,
 } from '../services/firebase';
 import {
+  deleteAllUserDatabaseData,
+  loadCloudUserProfile,
+  saveCloudUserProfile,
+} from '../services/databaseService';
+import {
   mergeFirebaseUserProfile,
   type FirebaseAuthUserPayload,
 } from '../utils/firebaseAuthHelpers';
@@ -49,7 +54,7 @@ interface AuthContextValue {
   updateProfile: (patch: Partial<UserProfile>) => void;
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   requestPasswordReset: (email: string) => Promise<{ ok: boolean; message: string }>;
-  deleteAccount: () => void;
+  deleteAccount: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -88,6 +93,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setUser(profile);
       setAppLanguage(profile.preferredLanguage);
+
+      // Sync profile with Firebase cloud database asynchronously
+      void (async () => {
+        const cloudProfile = await loadCloudUserProfile(fbUser.uid);
+        if (cloudProfile) {
+          const mergedCloud = mergeFirebaseUserProfile(fbUser, cloudProfile, {
+            fullNameOverride: overrides?.fullNameOverride,
+            dateOfBirth: overrides?.dateOfBirth,
+            phone: overrides?.phone,
+            preferredLanguage:
+              overrides?.preferredLanguage || cloudProfile.preferredLanguage || currentLang,
+            timeZone: cloudProfile.timeZone || detectedTz,
+          });
+          saveUserProfile(mergedCloud);
+          setUser((curr) => (curr?.uid === fbUser.uid ? mergedCloud : curr));
+          setAppLanguage(mergedCloud.preferredLanguage);
+          if (overrides) {
+            await saveCloudUserProfile(mergedCloud);
+          }
+        } else {
+          await saveCloudUserProfile(profile);
+        }
+      })();
+
       return profile;
     },
     [],
@@ -199,6 +228,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void syncFirebaseDisplayName(patch.fullName);
       }
       saveUserProfile(updated);
+      void saveCloudUserProfile(updated);
       return updated;
     });
   }, []);
@@ -221,13 +251,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return sendPasswordResetFirebase(email);
   }, []);
 
-  const deleteAccount = useCallback(() => {
+  const deleteAccount = useCallback(async () => {
     if (!user) return;
-    deleteUserProfile(user.uid);
-    deleteWorkspaceData(user.uid);
+    const uid = user.uid;
+    deleteUserProfile(uid);
+    deleteWorkspaceData(uid);
     setUser(null);
     document.documentElement.classList.remove('dark');
-    void deleteCurrentFirebaseUser();
+    await deleteAllUserDatabaseData(uid);
+    await deleteCurrentFirebaseUser();
   }, [user]);
 
   return (

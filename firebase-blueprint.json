@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated MediCare user account profile and regional preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "gender": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "mr"] },
+        "timeZone": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "emergencyContactName": { "type": "string", "maxLength": 120 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 40 },
+        "profileImage": { "type": "string", "maxLength": 250000 },
+        "authProvider": { "type": "string", "enum": ["password", "google"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "dateOfBirth",
+        "preferredLanguage",
+        "timeZone",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User notification, audio, voice, timing, and appearance preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "remindersEnabled": { "type": "boolean" },
+        "browserNotificationsEnabled": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "soundTone": { "type": "string", "enum": ["gentle_chime", "soft_bell", "clinical_pulse"] },
+        "voiceRemindersEnabled": { "type": "boolean" },
+        "voiceLanguage": { "type": "string", "enum": ["en", "hi", "mr"] },
+        "snoozeDurationMinutes": { "type": "number" },
+        "missedGracePeriodMinutes": { "type": "number" },
+        "caregiverMissedAlertsEnabled": { "type": "boolean" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "compactMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "userId",
+        "remindersEnabled",
+        "browserNotificationsEnabled",
+        "soundEnabled",
+        "soundTone",
+        "voiceRemindersEnabled",
+        "voiceLanguage",
+        "snoozeDurationMinutes",
+        "missedGracePeriodMinutes",
+        "caregiverMissedAlertsEnabled",
+        "theme",
+        "compactMode",
+        "updatedAt"
+      ]
+    },
+    "Medicine": {
+      "title": "Medicine",
+      "description": "Medication schedule, dosage metadata, and refill inventory record.",
+      "type": "object",
+      "properties": {
+        "medicineId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicineName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "category": { "type": "string", "maxLength": 80 },
+        "medicineType": { "type": "string", "enum": ["tablet", "capsule", "syrup", "injection", "drops", "inhaler", "cream", "other"] },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "dosageUnit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "foodTiming": { "type": "string", "enum": ["before_food", "after_food", "with_food", "as_directed"] },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "storageInstructions": { "type": "string", "maxLength": 500 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "isOngoing": { "type": "boolean" },
+        "frequencyType": { "type": "string", "enum": ["once_daily", "twice_daily", "three_times_daily", "four_times_daily", "every_x_hours", "weekly", "selected_weekdays", "custom"] },
+        "frequencyConfig": { "type": "object" },
+        "reminderTimes": { "type": "array" },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "pharmacyDetails": { "type": "string", "maxLength": 240 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "refillQuantity": { "type": "number" },
+        "remainingQuantity": { "type": "number" },
+        "refillThreshold": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "paused", "completed"] },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "medicineId",
+        "userId",
+        "medicineName",
+        "category",
+        "medicineType",
+        "dosage",
+        "dosageUnit",
+        "foodTiming",
+        "startDate",
+        "isOngoing",
+        "frequencyType",
+        "frequencyConfig",
+        "reminderTimes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DoseRecord": {
+      "title": "DoseRecord",
+      "description": "Individual scheduled or logged medication dose occurrence.",
+      "type": "object",
+      "properties": {
+        "doseRecordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicineId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicineName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "dosageSummary": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "medicineType": { "type": "string", "enum": ["tablet", "capsule", "syrup", "injection", "drops", "inhaler", "cream", "other"] },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "foodTiming": { "type": "string", "enum": ["before_food", "after_food", "with_food", "as_directed"] },
+        "scheduledDate": { "type": "string", "maxLength": 20 },
+        "scheduledTime": { "type": "string", "maxLength": 10 },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "takenAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["upcoming", "due", "taken", "missed", "snoozed", "skipped"] },
+        "snoozedUntil": { "type": "string", "maxLength": 40 },
+        "snoozeCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "doseRecordId",
+        "userId",
+        "medicineId",
+        "medicineName",
+        "dosageSummary",
+        "medicineType",
+        "foodTiming",
+        "scheduledDate",
+        "scheduledTime",
+        "scheduledAt",
+        "status",
+        "snoozeCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Prescription": {
+      "title": "Prescription",
+      "description": "Prescription metadata and Storage link for PDF/image documents.",
+      "type": "object",
+      "properties": {
+        "prescriptionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clinicName": { "type": "string", "maxLength": 160 },
+        "prescriptionDate": { "type": "string", "maxLength": 20 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "fileType": { "type": "string", "enum": ["application/pdf", "image/jpeg", "image/png", "image/jpg", "text/plain"] },
+        "fileSize": { "type": "number" },
+        "fileUrl": { "type": "string", "maxLength": 2048 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "fileDataUrl": { "type": "string", "maxLength": 450000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "extractedMedicinesNote": { "type": "string", "maxLength": 1000 },
+        "uploadedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "prescriptionId",
+        "userId",
+        "title",
+        "doctorName",
+        "prescriptionDate",
+        "fileName",
+        "fileType",
+        "fileSize",
+        "uploadedAt"
+      ]
+    },
+    "HealthRecord": {
+      "title": "HealthRecord",
+      "description": "User-entered vital measurement (blood pressure, blood sugar, weight).",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordType": { "type": "string", "enum": ["blood_pressure", "blood_sugar", "weight"] },
+        "measurementValue": { "type": "number" },
+        "secondaryValue": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "context": { "type": "string", "enum": ["fasting", "before_meal", "after_meal", "other"] },
+        "measuredAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "recordId",
+        "userId",
+        "recordType",
+        "measurementValue",
+        "unit",
+        "measuredAt",
+        "createdAt"
+      ]
+    },
+    "EmergencyContact": {
+      "title": "EmergencyContact",
+      "description": "Personal emergency contact card.",
+      "type": "object",
+      "properties": {
+        "contactId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationship": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 254 },
+        "isPrimary": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["contactId", "userId", "name", "relationship", "phone", "isPrimary", "createdAt"]
+    },
+    "CaregiverAccess": {
+      "title": "CaregiverAccess",
+      "description": "Permission-scoped caregiver sharing entry.",
+      "type": "object",
+      "properties": {
+        "caregiverId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "relationship": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "active", "revoked"] },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "permissions": { "type": "object" },
+        "invitedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "caregiverId",
+        "userId",
+        "name",
+        "email",
+        "relationship",
+        "status",
+        "inviteCode",
+        "permissions",
+        "invitedAt",
+        "updatedAt"
+      ]
+    },
+    "CaregiverAuditEntry": {
+      "title": "CaregiverAuditEntry",
+      "description": "Immutable caregiver sharing and revocation audit log entry.",
+      "type": "object",
+      "properties": {
+        "auditId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caregiverName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "timestamp": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["auditId", "userId", "caregiverName", "action", "timestamp"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app reminder, missed-dose, refill, or expiry alert.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "type": { "type": "string", "enum": ["reminder", "missed", "refill", "expiry", "caregiver", "system"] },
+        "read": { "type": "boolean" },
+        "doseRecordId": { "type": "string", "maxLength": 128 },
+        "medicineId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["notificationId", "userId", "title", "message", "type", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Owner-only reminder, notification, and appearance preferences."
+    },
+    "/users/{userId}/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/Medicine" },
+      "description": "Owner-only medication schedule and inventory items."
+    },
+    "/users/{userId}/doses/{doseRecordId}": {
+      "schema": { "$ref": "#/entities/DoseRecord" },
+      "description": "Owner-only scheduled and logged dose occurrences."
+    },
+    "/users/{userId}/prescriptions/{prescriptionId}": {
+      "schema": { "$ref": "#/entities/Prescription" },
+      "description": "Owner-only prescription vault metadata and Storage references."
+    },
+    "/users/{userId}/healthRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/HealthRecord" },
+      "description": "Owner-only personal health vitals."
+    },
+    "/users/{userId}/emergencyContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContact" },
+      "description": "Owner-only emergency contacts."
+    },
+    "/users/{userId}/caregivers/{caregiverId}": {
+      "schema": { "$ref": "#/entities/CaregiverAccess" },
+      "description": "Owner-only caregiver access configurations."
+    },
+    "/users/{userId}/caregiverAudit/{auditId}": {
+      "schema": { "$ref": "#/entities/CaregiverAuditEntry" },
+      "description": "Owner-only caregiver sharing audit trail."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Owner-only reminder and refill notifications."
+    }
+  }
+}

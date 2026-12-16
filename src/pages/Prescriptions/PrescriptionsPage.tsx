@@ -51,7 +51,7 @@ export function PrescriptionsPage() {
       return;
     }
     if (file.size > 3 * 1024 * 1024) {
-      setFormError('File size must be under 3 MB for private browser storage.');
+      setFormError('File size must be under 3 MB.');
       return;
     }
     const reader = new FileReader();
@@ -103,13 +103,18 @@ export function PrescriptionsPage() {
   };
 
   const handleDownload = (rx: Prescription) => {
-    if (!rx.fileDataUrl) {
+    const sourceUrl = rx.fileUrl || rx.fileDataUrl;
+    if (!sourceUrl) {
       pushToast({ type: 'warning', title: 'No file data attached to download.' });
       return;
     }
     const link = document.createElement('a');
-    link.href = rx.fileDataUrl;
+    link.href = sourceUrl;
     link.download = rx.fileName;
+    if (rx.fileUrl) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -407,24 +412,31 @@ export function PrescriptionsPage() {
             </div>
 
             <div className="flex-1 overflow-auto bg-[#F1F5F9] p-4 dark:bg-slate-950">
-              {viewingRx.fileType === 'application/pdf' && viewingRx.fileDataUrl ? (
-                <iframe
-                  title={viewingRx.title}
-                  src={viewingRx.fileDataUrl}
-                  className="h-full w-full rounded-xl border border-[#E8EDF2] bg-white"
-                />
-              ) : viewingRx.fileDataUrl ? (
-                <div className="flex min-h-full items-center justify-center">
-                  <img
-                    src={viewingRx.fileDataUrl}
-                    alt={viewingRx.title}
-                    style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'center center' }}
-                    className="max-w-full rounded-xl border border-[#E8EDF2] bg-white shadow-sm transition-transform"
-                  />
-                </div>
-              ) : (
-                <p className="text-center text-sm text-[#738294]">No preview data available.</p>
-              )}
+              {(() => {
+                const previewSrc = viewingRx.fileUrl || viewingRx.fileDataUrl;
+                if (viewingRx.fileType === 'application/pdf' && previewSrc) {
+                  return (
+                    <iframe
+                      title={viewingRx.title}
+                      src={previewSrc}
+                      className="h-full w-full rounded-xl border border-[#E8EDF2] bg-white"
+                    />
+                  );
+                }
+                if (previewSrc) {
+                  return (
+                    <div className="flex min-h-full items-center justify-center">
+                      <img
+                        src={previewSrc}
+                        alt={viewingRx.title}
+                        style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'center center' }}
+                        className="max-w-full rounded-xl border border-[#E8EDF2] bg-white shadow-sm transition-transform"
+                      />
+                    </div>
+                  );
+                }
+                return <p className="text-center text-sm text-[#738294]">No preview data available.</p>;
+              })()}
             </div>
           </div>
         </div>

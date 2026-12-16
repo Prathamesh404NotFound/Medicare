@@ -1,0 +1,442 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function hasOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function hasOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isValidProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'dateOfBirth',
+          'preferredLanguage', 'timeZone', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'dateOfBirth', 'gender', 'phone',
+          'preferredLanguage', 'timeZone', 'emergencyContactName', 'emergencyContactPhone',
+          'profileImage', 'authProvider', 'onboardingCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isNonEmptyString(data.fullName, 120)
+        && data.email is string && data.email.size() <= 254
+        && data.dateOfBirth is string && data.dateOfBirth.size() <= 20
+        && data.preferredLanguage in ['en', 'hi', 'mr']
+        && isNonEmptyString(data.timeZone, 80)
+        && data.onboardingCompleted is bool
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40)
+        && hasOptionalString(data, 'gender', 40)
+        && hasOptionalString(data, 'phone', 40)
+        && hasOptionalString(data, 'emergencyContactName', 120)
+        && hasOptionalString(data, 'emergencyContactPhone', 40)
+        && hasOptionalString(data, 'profileImage', 250000)
+        && (!('authProvider' in data) || data.authProvider in ['password', 'google']);
+    }
+
+    function isValidSettings(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'remindersEnabled', 'browserNotificationsEnabled', 'soundEnabled',
+          'soundTone', 'voiceRemindersEnabled', 'voiceLanguage', 'snoozeDurationMinutes',
+          'missedGracePeriodMinutes', 'caregiverMissedAlertsEnabled', 'theme',
+          'compactMode', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'remindersEnabled', 'browserNotificationsEnabled', 'soundEnabled',
+          'soundTone', 'voiceRemindersEnabled', 'voiceLanguage', 'snoozeDurationMinutes',
+          'missedGracePeriodMinutes', 'caregiverMissedAlertsEnabled', 'theme',
+          'compactMode', 'updatedAt'
+        ])
+        && data.userId == userId
+        && data.remindersEnabled is bool
+        && data.browserNotificationsEnabled is bool
+        && data.soundEnabled is bool
+        && data.soundTone in ['gentle_chime', 'soft_bell', 'clinical_pulse']
+        && data.voiceRemindersEnabled is bool
+        && data.voiceLanguage in ['en', 'hi', 'mr']
+        && data.snoozeDurationMinutes in [5, 10, 15, 30]
+        && data.missedGracePeriodMinutes in [30, 60, 120]
+        && data.caregiverMissedAlertsEnabled is bool
+        && data.theme in ['light', 'dark']
+        && data.compactMode is bool
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidMedicine(data, userId, medId) {
+      return data.keys().hasAll([
+          'medicineId', 'userId', 'medicineName', 'category', 'medicineType',
+          'dosage', 'dosageUnit', 'foodTiming', 'startDate', 'isOngoing',
+          'frequencyType', 'frequencyConfig', 'reminderTimes', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'medicineId', 'userId', 'medicineName', 'imageUrl', 'category', 'medicineType',
+          'dosage', 'dosageUnit', 'foodTiming', 'instructions', 'storageInstructions',
+          'startDate', 'endDate', 'isOngoing', 'frequencyType', 'frequencyConfig',
+          'reminderTimes', 'doctorName', 'pharmacyDetails', 'expiryDate',
+          'refillQuantity', 'remainingQuantity', 'refillThreshold', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.medicineId == medId
+        && data.userId == userId
+        && isNonEmptyString(data.medicineName, 160)
+        && data.category is string && data.category.size() <= 80
+        && data.medicineType in ['tablet', 'capsule', 'syrup', 'injection', 'drops', 'inhaler', 'cream', 'other']
+        && isNonEmptyString(data.dosage, 60)
+        && isNonEmptyString(data.dosageUnit, 40)
+        && data.foodTiming in ['before_food', 'after_food', 'with_food', 'as_directed']
+        && isNonEmptyString(data.startDate, 20)
+        && data.isOngoing is bool
+        && data.frequencyType in [
+          'once_daily', 'twice_daily', 'three_times_daily', 'four_times_daily',
+          'every_x_hours', 'weekly', 'selected_weekdays', 'custom'
+        ]
+        && data.frequencyConfig is map
+        && data.frequencyConfig.keys().hasOnly(['intervalHours', 'weekdays', 'dosesPerDay'])
+        && (!('weekdays' in data.frequencyConfig) || (
+          data.frequencyConfig.weekdays is list
+          && data.frequencyConfig.weekdays.size() <= 7
+          && (data.frequencyConfig.weekdays.size() == 0 || data.frequencyConfig.weekdays[0] is number)
+        ))
+        && data.reminderTimes is list
+        && data.reminderTimes.size() >= 1
+        && data.reminderTimes.size() <= 12
+        && data.reminderTimes[0] is string
+        && data.reminderTimes[0].size() <= 10
+        && data.status in ['active', 'paused', 'completed']
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40)
+        && hasOptionalString(data, 'imageUrl', 2048)
+        && hasOptionalString(data, 'instructions', 1000)
+        && hasOptionalString(data, 'storageInstructions', 500)
+        && hasOptionalString(data, 'endDate', 20)
+        && hasOptionalString(data, 'doctorName', 120)
+        && hasOptionalString(data, 'pharmacyDetails', 240)
+        && hasOptionalString(data, 'expiryDate', 20)
+        && hasOptionalNumber(data, 'refillQuantity')
+        && hasOptionalNumber(data, 'remainingQuantity')
+        && hasOptionalNumber(data, 'refillThreshold');
+    }
+
+    function isValidDose(data, userId, doseId) {
+      return data.keys().hasAll([
+          'doseRecordId', 'userId', 'medicineId', 'medicineName', 'dosageSummary',
+          'medicineType', 'foodTiming', 'scheduledDate', 'scheduledTime',
+          'scheduledAt', 'status', 'snoozeCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'doseRecordId', 'userId', 'medicineId', 'medicineName', 'dosageSummary',
+          'medicineType', 'imageUrl', 'instructions', 'foodTiming', 'scheduledDate',
+          'scheduledTime', 'scheduledAt', 'takenAt', 'status', 'snoozedUntil',
+          'snoozeCount', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.doseRecordId == doseId
+        && data.userId == userId
+        && isValidId(data.medicineId)
+        && isNonEmptyString(data.medicineName, 160)
+        && isNonEmptyString(data.dosageSummary, 100)
+        && data.medicineType in ['tablet', 'capsule', 'syrup', 'injection', 'drops', 'inhaler', 'cream', 'other']
+        && data.foodTiming in ['before_food', 'after_food', 'with_food', 'as_directed']
+        && isNonEmptyString(data.scheduledDate, 20)
+        && isNonEmptyString(data.scheduledTime, 10)
+        && isNonEmptyString(data.scheduledAt, 40)
+        && data.status in ['upcoming', 'due', 'taken', 'missed', 'snoozed', 'skipped']
+        && data.snoozeCount is number && data.snoozeCount >= 0 && data.snoozeCount <= 50
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40)
+        && hasOptionalString(data, 'imageUrl', 2048)
+        && hasOptionalString(data, 'instructions', 1000)
+        && hasOptionalString(data, 'takenAt', 40)
+        && hasOptionalString(data, 'snoozedUntil', 40)
+        && hasOptionalString(data, 'notes', 500);
+    }
+
+    function isValidPrescription(data, userId, rxId) {
+      return data.keys().hasAll([
+          'prescriptionId', 'userId', 'title', 'doctorName', 'prescriptionDate',
+          'fileName', 'fileType', 'fileSize', 'uploadedAt'
+        ])
+        && data.keys().hasOnly([
+          'prescriptionId', 'userId', 'title', 'doctorName', 'clinicName',
+          'prescriptionDate', 'fileName', 'fileType', 'fileSize',
+          'fileUrl', 'storagePath', 'fileDataUrl', 'notes', 'extractedMedicinesNote', 'uploadedAt'
+        ])
+        && data.prescriptionId == rxId
+        && data.userId == userId
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.doctorName, 120)
+        && isNonEmptyString(data.prescriptionDate, 20)
+        && isNonEmptyString(data.fileName, 255)
+        && data.fileType in ['application/pdf', 'image/jpeg', 'image/png', 'image/jpg', 'text/plain']
+        && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 5242880
+        && isNonEmptyString(data.uploadedAt, 40)
+        && hasOptionalString(data, 'clinicName', 160)
+        && hasOptionalString(data, 'fileUrl', 2048)
+        && hasOptionalString(data, 'storagePath', 500)
+        && hasOptionalString(data, 'fileDataUrl', 450000)
+        && hasOptionalString(data, 'notes', 1000)
+        && hasOptionalString(data, 'extractedMedicinesNote', 1000);
+    }
+
+    function isValidHealthRecord(data, userId, recId) {
+      return data.keys().hasAll([
+          'recordId', 'userId', 'recordType', 'measurementValue', 'unit', 'measuredAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'recordId', 'userId', 'recordType', 'measurementValue', 'secondaryValue',
+          'unit', 'context', 'measuredAt', 'notes', 'createdAt'
+        ])
+        && data.recordId == recId
+        && data.userId == userId
+        && data.recordType in ['blood_pressure', 'blood_sugar', 'weight']
+        && data.measurementValue is number && data.measurementValue >= 0 && data.measurementValue <= 2000
+        && hasOptionalNumber(data, 'secondaryValue')
+        && isNonEmptyString(data.unit, 24)
+        && (!('context' in data) || data.context in ['fasting', 'before_meal', 'after_meal', 'other'])
+        && isNonEmptyString(data.measuredAt, 40)
+        && hasOptionalString(data, 'notes', 500)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidEmergencyContact(data, userId, contactId) {
+      return data.keys().hasAll([
+          'contactId', 'userId', 'name', 'relationship', 'phone', 'isPrimary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'contactId', 'userId', 'name', 'relationship', 'phone', 'email', 'isPrimary', 'createdAt'
+        ])
+        && data.contactId == contactId
+        && data.userId == userId
+        && isNonEmptyString(data.name, 120)
+        && isNonEmptyString(data.relationship, 80)
+        && isNonEmptyString(data.phone, 40)
+        && hasOptionalString(data, 'email', 254)
+        && data.isPrimary is bool
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidCaregiver(data, userId, cgId) {
+      return data.keys().hasAll([
+          'caregiverId', 'userId', 'name', 'email', 'relationship',
+          'status', 'inviteCode', 'permissions', 'invitedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'caregiverId', 'userId', 'name', 'email', 'relationship',
+          'status', 'inviteCode', 'permissions', 'invitedAt', 'updatedAt'
+        ])
+        && data.caregiverId == cgId
+        && data.userId == userId
+        && isNonEmptyString(data.name, 120)
+        && isNonEmptyString(data.email, 254)
+        && isNonEmptyString(data.relationship, 80)
+        && data.status in ['pending', 'active', 'revoked']
+        && isNonEmptyString(data.inviteCode, 32)
+        && data.permissions is map
+        && data.permissions.keys().hasAll([
+          'viewSchedule', 'viewDoseStatus', 'receiveMissedAlerts',
+          'viewAdherenceReports', 'includeMedicineNamesInAlerts'
+        ])
+        && data.permissions.keys().hasOnly([
+          'viewSchedule', 'viewDoseStatus', 'receiveMissedAlerts',
+          'viewAdherenceReports', 'includeMedicineNamesInAlerts'
+        ])
+        && data.permissions.viewSchedule is bool
+        && data.permissions.viewDoseStatus is bool
+        && data.permissions.receiveMissedAlerts is bool
+        && data.permissions.viewAdherenceReports is bool
+        && data.permissions.includeMedicineNamesInAlerts is bool
+        && isNonEmptyString(data.invitedAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidAuditEntry(data, userId, auditId) {
+      return data.keys().hasAll(['auditId', 'userId', 'caregiverName', 'action', 'timestamp'])
+        && data.keys().hasOnly(['auditId', 'userId', 'caregiverName', 'action', 'timestamp'])
+        && data.auditId == auditId
+        && data.userId == userId
+        && isNonEmptyString(data.caregiverName, 120)
+        && isNonEmptyString(data.action, 280)
+        && isNonEmptyString(data.timestamp, 40);
+    }
+
+    function isValidNotification(data, userId, notifId) {
+      return data.keys().hasAll([
+          'notificationId', 'userId', 'title', 'message', 'type', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'notificationId', 'userId', 'title', 'message', 'type', 'read',
+          'doseRecordId', 'medicineId', 'createdAt'
+        ])
+        && data.notificationId == notifId
+        && data.userId == userId
+        && isNonEmptyString(data.title, 180)
+        && isNonEmptyString(data.message, 500)
+        && data.type in ['reminder', 'missed', 'refill', 'expiry', 'caregiver', 'system']
+        && data.read is bool
+        && hasOptionalString(data, 'doseRecordId', 128)
+        && hasOptionalString(data, 'medicineId', 128)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) && isValidProfile(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'email', 'dateOfBirth', 'gender', 'phone',
+          'preferredLanguage', 'timeZone', 'emergencyContactName', 'emergencyContactPhone',
+          'profileImage', 'authProvider', 'onboardingCompleted', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && settingId == 'preferences';
+        allow list: if false;
+        allow create: if isOwner(userId) && settingId == 'preferences' && isValidSettings(incoming(), userId);
+        allow update: if isOwner(userId)
+          && settingId == 'preferences'
+          && isValidSettings(incoming(), userId)
+          && incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && settingId == 'preferences';
+      }
+
+      match /medicines/{medicineId} {
+        allow get: if isOwner(userId) && isValidId(medicineId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(medicineId) && isValidMedicine(incoming(), userId, medicineId);
+        allow update: if isOwner(userId)
+          && isValidId(medicineId)
+          && isValidMedicine(incoming(), userId, medicineId)
+          && incoming().medicineId == existing().medicineId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(medicineId);
+      }
+
+      match /doses/{doseRecordId} {
+        allow get: if isOwner(userId) && isValidId(doseRecordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(doseRecordId) && isValidDose(incoming(), userId, doseRecordId);
+        allow update: if isOwner(userId)
+          && isValidId(doseRecordId)
+          && isValidDose(incoming(), userId, doseRecordId)
+          && incoming().doseRecordId == existing().doseRecordId
+          && incoming().userId == existing().userId
+          && incoming().medicineId == existing().medicineId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(doseRecordId);
+      }
+
+      match /prescriptions/{prescriptionId} {
+        allow get: if isOwner(userId) && isValidId(prescriptionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(prescriptionId) && isValidPrescription(incoming(), userId, prescriptionId);
+        allow update: if isOwner(userId)
+          && isValidId(prescriptionId)
+          && isValidPrescription(incoming(), userId, prescriptionId)
+          && incoming().prescriptionId == existing().prescriptionId
+          && incoming().userId == existing().userId
+          && incoming().uploadedAt == existing().uploadedAt;
+        allow delete: if isOwner(userId) && isValidId(prescriptionId);
+      }
+
+      match /healthRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(recordId) && isValidHealthRecord(incoming(), userId, recordId);
+        allow update: if isOwner(userId)
+          && isValidId(recordId)
+          && isValidHealthRecord(incoming(), userId, recordId)
+          && incoming().recordId == existing().recordId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      match /emergencyContacts/{contactId} {
+        allow get: if isOwner(userId) && isValidId(contactId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(contactId) && isValidEmergencyContact(incoming(), userId, contactId);
+        allow update: if isOwner(userId)
+          && isValidId(contactId)
+          && isValidEmergencyContact(incoming(), userId, contactId)
+          && incoming().contactId == existing().contactId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(contactId);
+      }
+
+      match /caregivers/{caregiverId} {
+        allow get: if isOwner(userId) && isValidId(caregiverId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(caregiverId) && isValidCaregiver(incoming(), userId, caregiverId);
+        allow update: if isOwner(userId)
+          && isValidId(caregiverId)
+          && isValidCaregiver(incoming(), userId, caregiverId)
+          && incoming().caregiverId == existing().caregiverId
+          && incoming().userId == existing().userId
+          && incoming().invitedAt == existing().invitedAt;
+        allow delete: if isOwner(userId) && isValidId(caregiverId);
+      }
+
+      match /caregiverAudit/{auditId} {
+        allow get: if isOwner(userId) && isValidId(auditId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(auditId) && isValidAuditEntry(incoming(), userId, auditId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(auditId);
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(notificationId) && isValidNotification(incoming(), userId, notificationId);
+        allow update: if isOwner(userId)
+          && isValidId(notificationId)
+          && isValidNotification(incoming(), userId, notificationId)
+          && incoming().notificationId == existing().notificationId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+    }
+  }
+}

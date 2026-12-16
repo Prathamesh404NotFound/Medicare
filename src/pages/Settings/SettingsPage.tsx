@@ -8,6 +8,7 @@ import {
   Info,
   LogOut,
   Moon,
+  RefreshCw,
   Sun,
   Trash2,
   Upload,
@@ -27,6 +28,8 @@ type SettingsTab = 'account' | 'reminders' | 'appearance';
 export function SettingsPage() {
   const { user, updateProfile, changePassword, logout, deleteAccount } = useAuth();
   const {
+    dbSyncState,
+    syncWorkspaceNow,
     medicines,
     doses,
     prescriptions,
@@ -104,10 +107,23 @@ export function SettingsPage() {
     if (!file || !file.type.startsWith('image/')) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateProfile({ profileImage: reader.result });
-        pushToast({ type: 'success', title: 'Profile picture updated' });
-      }
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compactUrl = canvas.toDataURL('image/jpeg', 0.82);
+          updateProfile({ profileImage: compactUrl });
+          pushToast({ type: 'success', title: 'Profile picture updated' });
+        }
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   };
@@ -663,11 +679,11 @@ export function SettingsPage() {
               </div>
             </section>
 
-            <section className="rounded-xl border border-[#E8EDF2] bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+            <section className="rounded-xl border border-[#E8EDF2] bg-white p-6 space-y-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="font-display text-base font-semibold text-[#172B3A] dark:text-slate-100">
-                    Web App Installation &amp; Backup
+                    Web App Installation &amp; Cloud Sync
                   </h2>
                   <p className="mt-1 text-xs text-[#738294]">
                     {caregivers.filter((c) => c.status === 'active').length} active caregivers ·{' '}
@@ -676,6 +692,14 @@ export function SettingsPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <PWAInstallButton variant="compact" label="Install Web App" />
+                  <button
+                    type="button"
+                    onClick={() => void syncWorkspaceNow()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8EDF2] px-3.5 py-2 text-xs font-semibold text-[#172B3A] hover:border-[#0D7377] dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Sync Cloud Data</span>
+                  </button>
                   <Link
                     to="/caregivers"
                     className="rounded-lg border border-[#E8EDF2] px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
@@ -699,6 +723,16 @@ export function SettingsPage() {
                   </button>
                 </div>
               </div>
+
+              {(dbSyncState.status === 'permission-denied' || dbSyncState.status === 'quota-exceeded') &&
+                dbSyncState.errorMessage && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    {dbSyncState.errorMessage}
+                  </div>
+                )}
             </section>
           </div>
         )}
@@ -707,12 +741,12 @@ export function SettingsPage() {
       <ConfirmModal
         open={confirmDeleteAccount}
         title="Delete Account Permanently?"
-        description="This deletes your profile, medicines, dose history, prescriptions, health records, and caregiver configurations from this device."
+        description="This deletes your profile, medicines, dose history, prescriptions, health records, and caregiver configurations from your account and cloud database."
         confirmLabel="Delete Permanently"
         destructive
         onCancel={() => setConfirmDeleteAccount(false)}
         onConfirm={() => {
-          deleteAccount();
+          void deleteAccount();
           setConfirmDeleteAccount(false);
           navigate('/');
         }}
