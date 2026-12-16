@@ -4,14 +4,12 @@ import {
   Activity,
   BarChart3,
   Bell,
-  Clock,
   FileText,
-  HelpCircle,
-  History,
   LayoutDashboard,
   LogOut,
   Menu,
   Pill,
+  Plus,
   Settings,
   Users,
   X,
@@ -39,15 +37,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const navItems = [
     { to: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard },
     { to: '/medicines', label: t('nav.medicines'), icon: Pill },
-    { to: '/reminders', label: t('nav.reminders'), icon: Clock },
-    { to: '/history', label: t('nav.history'), icon: History },
     { to: '/prescriptions', label: t('nav.prescriptions'), icon: FileText },
     { to: '/health', label: t('nav.health'), icon: Activity },
-    { to: '/reports', label: t('nav.reports'), icon: BarChart3 },
+    { to: '/reports', label: 'Reports & Logs', icon: BarChart3 },
     { to: '/caregivers', label: t('nav.caregivers'), icon: Users },
     { to: '/settings', label: t('nav.settings'), icon: Settings },
-    { to: '/contact', label: t('nav.contact'), icon: HelpCircle },
   ];
+
+  const activeNav = navItems.find((item) => location.pathname.startsWith(item.to));
 
   const handleLogout = () => {
     logout();
@@ -56,11 +53,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#172B3A] dark:bg-[#0B1319] dark:text-slate-100">
-      {/* Desktop Sidebar */}
-      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#E8EDF2] bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex h-16 items-center border-b border-[#E8EDF2] px-6 dark:border-slate-800">
+      {/* Desktop SaaS Sidebar (240px) */}
+      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-[#E8EDF2] bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex h-14 items-center border-b border-[#E8EDF2] px-5 dark:border-slate-800">
           <Link to="/dashboard">
-            <BrandLogo />
+            <BrandLogo size="sm" />
           </Link>
         </div>
 
@@ -72,27 +69,35 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                     isActive
                       ? 'bg-[#E6F4F6] text-[#0D7377] font-semibold dark:bg-teal-950/60 dark:text-teal-300'
                       : 'text-[#4A5D70] hover:bg-slate-50 hover:text-[#172B3A] dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
                   }`
                 }
               >
-                <Icon className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="truncate">{item.label}</span>
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="border-t border-[#E8EDF2] p-3 dark:border-slate-800">
+        <div className="border-t border-[#E8EDF2] p-3 space-y-2 dark:border-slate-800">
+          {isDemo && (
+            <div className="rounded-lg border border-[#E8EDF2] bg-[#F7F9FC] px-3 py-2 text-[11px] text-[#4A5D70] dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+              <p className="font-semibold text-[#172B3A] dark:text-slate-100">Demo Sandbox</p>
+              <p className="mt-0.5 leading-snug text-[#738294] dark:text-slate-400">
+                Sample data only. Create a personal workspace to save privately.
+              </p>
+            </div>
+          )}
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#738294] hover:bg-red-50 hover:text-red-700 transition-colors dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-[#738294] hover:bg-red-50 hover:text-red-700 transition-colors dark:text-slate-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
           >
-            <LogOut className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{isDemo ? t('common.exitDemo') : t('nav.logout')}</span>
           </button>
         </div>
@@ -106,8 +111,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             onClick={() => setDrawerOpen(false)}
           />
           <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white dark:bg-slate-900">
-            <div className="flex h-16 items-center justify-between border-b border-[#E8EDF2] px-5 dark:border-slate-800">
-              <BrandLogo />
+            <div className="flex h-14 items-center justify-between border-b border-[#E8EDF2] px-5 dark:border-slate-800">
+              <BrandLogo size="sm" />
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
@@ -126,7 +131,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     to={item.to}
                     onClick={() => setDrawerOpen(false)}
                     className={({ isActive }) =>
-                      `flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${
+                      `flex min-h-[44px] items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium ${
                         isActive
                           ? 'bg-[#E6F4F6] text-[#0D7377] font-semibold dark:bg-teal-950/60 dark:text-teal-300'
                           : 'text-[#4A5D70] hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -143,7 +148,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                className="flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
               >
                 <LogOut className="h-5 w-5 shrink-0" />
                 <span>{isDemo ? t('common.exitDemo') : t('nav.logout')}</span>
@@ -154,15 +159,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Column */}
-      <div className="flex min-h-screen flex-col lg:pl-64">
+      <div className="flex min-h-screen flex-col lg:pl-60">
         {/* Top Bar */}
-        <header className="no-print sticky top-0 z-20 flex h-14 sm:h-16 items-center justify-between gap-4 border-b border-[#E8EDF2] bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex items-center gap-3">
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-[#E8EDF2] bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open navigation menu"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E8EDF2] text-[#172B3A] lg:hidden dark:border-slate-700 dark:text-slate-200"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E8EDF2] text-[#172B3A] lg:hidden dark:border-slate-700 dark:text-slate-200"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -175,13 +180,29 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </Link>
               <span aria-hidden="true">/</span>
               <span className="font-semibold text-[#172B3A] dark:text-slate-100">
-                {navItems.find((item) => location.pathname.startsWith(item.to))?.label || 'Console'}
+                {activeNav?.label || 'Console'}
               </span>
+              {isDemo && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-[11px] text-[#0D7377] dark:text-teal-400">
+                    Demo Mode
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="hidden sm:block">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <Link
+              to="/medicines/new"
+              className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#0D7377] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A5C5F] transition-colors whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add Medicine</span>
+            </Link>
+
+            <div className="hidden md:block">
               <LanguageSelector
                 compact
                 onChangeLanguage={(lang) => updateProfile({ preferredLanguage: lang })}
@@ -197,11 +218,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   setProfileMenuOpen(false);
                 }}
                 aria-label={`Notifications (${unreadCount} unread)`}
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E8EDF2] bg-white text-[#4A5D70] hover:bg-slate-50 hover:text-[#172B3A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E8EDF2] bg-white text-[#4A5D70] hover:bg-slate-50 hover:text-[#172B3A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
               >
-                <Bell className="h-4.5 w-4.5" />
+                <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0D7377] px-1 text-[11px] font-bold text-white tabular-nums">
+                  <span className="absolute -top-1 -right-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#0D7377] px-1 text-[10px] font-bold text-white tabular-nums">
                     {unreadCount}
                   </span>
                 )}
@@ -211,7 +232,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 <div
                   role="region"
                   aria-label="Notification Center"
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E8EDF2] bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-40"
+                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl border border-[#E8EDF2] bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-40"
                 >
                   <div className="flex items-center justify-between pb-3 border-b border-[#E8EDF2] dark:border-slate-800">
                     <h3 className="text-sm font-display font-semibold text-[#172B3A] dark:text-slate-100">
@@ -265,27 +286,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   setNotifOpen(false);
                 }}
                 aria-label="Open profile menu"
-                className="flex items-center gap-2.5 rounded-xl border border-[#E8EDF2] bg-white py-1.5 pl-1.5 pr-3 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                className="flex items-center gap-2 rounded-lg border border-[#E8EDF2] bg-white py-1 pl-1 pr-2.5 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
               >
                 {user?.profileImage ? (
                   <img
                     src={user.profileImage}
                     alt={user.fullName}
                     referrerPolicy="no-referrer"
-                    className="h-7 w-7 rounded-lg object-cover"
+                    className="h-6.5 w-6.5 rounded-md object-cover"
                   />
                 ) : (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0D7377] text-xs font-bold text-white">
+                  <span className="flex h-6.5 w-6.5 items-center justify-center rounded-md bg-[#0D7377] text-xs font-bold text-white">
                     {user?.fullName?.charAt(0).toUpperCase() || 'M'}
                   </span>
                 )}
-                <span className="hidden sm:inline max-w-[140px] truncate text-sm font-medium text-[#172B3A] dark:text-slate-100">
+                <span className="hidden sm:inline max-w-[130px] truncate text-xs font-semibold text-[#172B3A] dark:text-slate-100">
                   {user?.fullName.split(' ')[0]}
                 </span>
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-[#E8EDF2] bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-40">
+                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-[#E8EDF2] bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-40">
                   <div className="border-b border-[#E8EDF2] px-3 py-2 dark:border-slate-800">
                     <p className="truncate text-sm font-semibold text-[#172B3A] dark:text-slate-100">
                       {user?.fullName}
@@ -323,28 +344,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Demo Mode Banner */}
-        {isDemo && (
-          <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 sm:px-6 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{t('common.demoBanner')}</span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="font-semibold underline hover:no-underline whitespace-nowrap"
-              >
-                {t('common.exitDemo')}
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Main Content */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:pb-10">
           {children}
         </main>
 
-        {/* Mobile Bottom Nav (compact <= 56px to stay well below 15% cap) */}
+        {/* Mobile Bottom Nav */}
         <nav
           aria-label="Quick mobile navigation"
           className="no-print fixed bottom-0 inset-x-0 z-30 flex h-14 items-center justify-around border-t border-[#E8EDF2] bg-white/95 backdrop-blur-sm lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
@@ -352,9 +357,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           {[
             { to: '/dashboard', label: 'Home', icon: LayoutDashboard },
             { to: '/medicines', label: 'Medicines', icon: Pill },
-            { to: '/reminders', label: 'Reminders', icon: Clock },
             { to: '/health', label: 'Health', icon: Activity },
             { to: '/reports', label: 'Reports', icon: BarChart3 },
+            { to: '/settings', label: 'Settings', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
             return (

@@ -20,7 +20,7 @@ export function NotFoundPage() {
         className="mt-6 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0D7377] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0A5C5F]"
       >
         <ArrowLeft className="h-4 w-4" />
-        <span>{user ? 'Return to Dashboard' : 'Return Home'}</span>
+        <span>{user ? 'Return to Dashboard' : 'Return to Sign In'}</span>
       </Link>
     </div>
   );

@@ -138,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       phone: payload.phone?.trim() || undefined,
       preferredLanguage: payload.preferredLanguage,
       timeZone: detectedTz,
-      onboardingCompleted: false,
+      onboardingCompleted: true,
       isDemo: false,
       createdAt: nowIso,
       updatedAt: nowIso,
