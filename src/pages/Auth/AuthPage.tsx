@@ -54,13 +54,20 @@ type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) {
   const { t } = useTranslation();
-  const { login, loginDemo, register: registerAccount, requestPasswordReset } = useAuth();
+  const {
+    login,
+    loginWithGoogle,
+    loginDemo,
+    register: registerAccount,
+    requestPasswordReset,
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [showPwd, setShowPwd] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [resetMessage, setResetMessage] = useState<string | null>(null);
 
@@ -142,6 +149,24 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
     navigate('/dashboard');
   };
 
+  const handleGoogleSignIn = async () => {
+    setServerError(null);
+    setResetMessage(null);
+    setGoogleLoading(true);
+    try {
+      const res = await loginWithGoogle();
+      if (!res.ok) {
+        setServerError(res.error || 'Unable to sign in with Google.');
+        return;
+      }
+      if (!res.redirected) {
+        navigate('/dashboard');
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F7F9FC] text-[#172B3A] dark:bg-[#0B1319] dark:text-slate-100">
       <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-4 py-8 sm:px-6 lg:px-8">
@@ -212,7 +237,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
                       setServerError(null);
                       setResetMessage(null);
                     }}
-                    className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[36px] rounded-md px-1.5 py-1.5 text-[11px] font-semibold transition-colors sm:px-3 sm:text-xs whitespace-nowrap ${
                       active
                         ? 'bg-white text-[#172B3A] shadow-xs dark:bg-slate-900 dark:text-slate-100'
                         : 'text-[#738294] hover:text-[#172B3A] dark:text-slate-400 dark:hover:text-slate-200'
@@ -231,6 +256,49 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: AuthMode }) 
               >
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{serverError}</span>
+              </div>
+            )}
+
+            {(mode === 'login' || mode === 'register') && (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={googleLoading}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2.5 rounded-lg border border-[#DCE4EC] bg-white px-4 py-2.5 text-sm font-semibold text-[#172B3A] shadow-2xs hover:bg-[#F7F9FC] hover:border-[#C2CFD9] disabled:opacity-60 transition-colors dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700/80"
+                >
+                  {googleLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#0D7377]" aria-hidden="true" />
+                  ) : (
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.55-5.15 3.55-8.65Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.09A12 12 0 0 0 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.63H1.28a12 12 0 0 0 0 10.74l4-3.09Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.63l4 3.09c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                  )}
+                  <span>{t('auth.continueWithGoogle')}</span>
+                </button>
+
+                <div className="relative my-5 flex items-center">
+                  <div className="flex-grow border-t border-[#E8EDF2] dark:border-slate-800" />
+                  <span className="mx-3 shrink-0 text-[11px] font-medium text-[#738294] dark:text-slate-400">
+                    {t('auth.orContinueWithEmail')}
+                  </span>
+                  <div className="flex-grow border-t border-[#E8EDF2] dark:border-slate-800" />
+                </div>
               </div>
             )}
 

@@ -54,6 +54,7 @@ export interface UserProfile {
   emergencyContactName?: string;
   emergencyContactPhone?: string;
   profileImage?: string;
+  authProvider?: 'local' | 'google';
   onboardingCompleted: boolean;
   isDemo?: boolean;
   createdAt: string;

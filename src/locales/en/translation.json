@@ -55,6 +55,8 @@
     "rememberMe": "Remember me",
     "forgotPassword": "Forgot password?",
     "signIn": "Sign In",
+    "continueWithGoogle": "Continue with Google (Gmail)",
+    "orContinueWithEmail": "or continue with email",
     "tryDemo": "Try Demo Mode",
     "registerButton": "Create Account",
     "consentText": "I accept the Terms of Service and Privacy Policy, and understand MediCare does not replace professional medical advice."

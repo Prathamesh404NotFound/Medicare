@@ -288,7 +288,18 @@ export function SettingsPage() {
                 Security &amp; Session
               </h2>
 
-              {!isDemo && (
+              {!isDemo && user?.authProvider === 'google' && (
+                <div className="rounded-lg border border-[#E8EDF2] bg-[#F7F9FC] p-4 text-xs text-[#4A5D70] dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                  <p className="font-semibold text-[#172B3A] dark:text-slate-100">
+                    Signed in with Google (Gmail)
+                  </p>
+                  <p className="mt-1">
+                    Authenticated as <strong className="text-[#172B3A] dark:text-slate-100">{user.email}</strong>. Password and 2-step verification are managed through your Google Account.
+                  </p>
+                </div>
+              )}
+
+              {!isDemo && user?.authProvider !== 'google' && (
                 <form onSubmit={handlePasswordChange} className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
                   <div>
                     <label htmlFor="sec-curr" className="block text-xs font-medium text-[#738294]">

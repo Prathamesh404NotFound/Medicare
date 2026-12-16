@@ -55,6 +55,8 @@
     "rememberMe": "मुझे याद रखें",
     "forgotPassword": "पासवर्ड भूल गए?",
     "signIn": "साइन इन करें",
+    "continueWithGoogle": "Google (Gmail) से जारी रखें",
+    "orContinueWithEmail": "या ईमेल से जारी रखें",
     "tryDemo": "डेमो मोड आज़माएं",
     "registerButton": "खाता बनाएं",
     "consentText": "मैं सेवा की शर्तों और गोपनीयता नीति को स्वीकार करता/करती हूँ और समझता/समझती हूँ कि MediCare पेशेवर चिकित्सा सलाह का विकल्प नहीं है।"

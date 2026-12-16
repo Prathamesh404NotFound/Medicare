@@ -2,17 +2,29 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import type { LanguageCode, UserProfile } from '../types';
 import { buildDemoSeedData, DEMO_USER_ID } from '../constants/demoData';
 import {
+  createEmptyWorkspace,
+  deleteGoogleProfile,
   deleteWorkspaceData,
   loadAccounts,
   loadActiveSession,
+  loadGoogleProfile,
+  loadWorkspaceData,
   saveAccounts,
   saveActiveSession,
+  saveGoogleProfile,
   saveWorkspaceData,
-  createEmptyWorkspace,
-  loadWorkspaceData,
 } from '../services/storageService';
+import {
+  deleteCurrentFirebaseUser,
+  isFirebaseAuthConfigured,
+  resolveGoogleRedirectResult,
+  signInWithGooglePopup,
+  signOutFirebase,
+  subscribeToFirebaseAuthState,
+} from '../services/firebase';
+import { mergeGoogleUserProfile, type GoogleUserPayload } from '../utils/firebaseAuthHelpers';
 import { generateId, hashPassword, verifyPassword } from '../utils/crypto';
-import { setAppLanguage } from '../i18n';
+import i18n, { setAppLanguage } from '../i18n';
 
 interface RegisterPayload {
   fullName: string;
@@ -28,7 +40,9 @@ interface AuthContextValue {
   user: UserProfile | null;
   authReady: boolean;
   isDemo: boolean;
+  googleAuthAvailable: boolean;
   login: (email: string, password: string, rememberMe: boolean) => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   loginDemo: () => void;
   register: (payload: RegisterPayload) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
@@ -44,8 +58,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  const hydrateGoogleUser = useCallback((fbUser: GoogleUserPayload) => {
+    const existingProfile = loadGoogleProfile(fbUser.uid);
+    const currentLang = (i18n.language === 'hi' || i18n.language === 'mr' ? i18n.language : 'en') as LanguageCode;
+    const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const profile = mergeGoogleUserProfile(fbUser, existingProfile, {
+      preferredLanguage: currentLang,
+      timeZone: detectedTz,
+    });
+    saveGoogleProfile(profile);
+    if (!loadWorkspaceData(profile.uid)) {
+      saveWorkspaceData(profile.uid, createEmptyWorkspace(profile.uid));
+    }
+    saveActiveSession({
+      uid: profile.uid,
+      isDemo: false,
+      rememberMe: true,
+      authProvider: 'google',
+    });
+    setUser(profile);
+    setAppLanguage(profile.preferredLanguage);
+    return profile;
+  }, []);
+
   useEffect(() => {
+    let active = true;
     const session = loadActiveSession();
+
     if (session) {
       if (session.isDemo || session.uid === DEMO_USER_ID) {
         const seed = buildDemoSeedData();
@@ -65,19 +104,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         setUser(seed.profile);
         setAppLanguage(seed.profile.preferredLanguage);
+      } else if (session.authProvider === 'google') {
+        const googleProfile = loadGoogleProfile(session.uid);
+        if (googleProfile) {
+          setUser(googleProfile);
+          setAppLanguage(googleProfile.preferredLanguage);
+        }
       } else {
         const accounts = loadAccounts();
         const matched = accounts.find((a) => a.uid === session.uid);
         if (matched) {
-          setUser(matched.profile);
+          setUser({ ...matched.profile, authProvider: matched.profile.authProvider || 'local' });
           setAppLanguage(matched.profile.preferredLanguage);
         } else {
           saveActiveSession(null);
         }
       }
     }
-    setAuthReady(true);
-  }, []);
+
+    if (!isFirebaseAuthConfigured) {
+      setAuthReady(true);
+      return;
+    }
+
+    void resolveGoogleRedirectResult().then((res) => {
+      if (!active) return;
+      if (res.user) {
+        hydrateGoogleUser(res.user);
+      }
+    });
+
+    const unsubscribe = subscribeToFirebaseAuthState((fbUser) => {
+      if (!active) return;
+      if (fbUser) {
+        const latestSession = loadActiveSession();
+        // Keep Demo sandbox active unless user explicitly triggered Google Sign-In
+        if (!latestSession?.isDemo) {
+          hydrateGoogleUser(fbUser);
+        }
+      } else {
+        const latestSession = loadActiveSession();
+        if (latestSession?.authProvider === 'google') {
+          saveActiveSession(null);
+          setUser(null);
+        }
+      }
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [hydrateGoogleUser]);
 
   const loginDemo = useCallback(() => {
     const seed = buildDemoSeedData();
@@ -111,11 +190,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!loadWorkspaceData(matched.uid)) {
       saveWorkspaceData(matched.uid, createEmptyWorkspace(matched.uid));
     }
-    saveActiveSession({ uid: matched.uid, isDemo: false, rememberMe });
-    setUser(matched.profile);
-    setAppLanguage(matched.profile.preferredLanguage);
+    const profile: UserProfile = {
+      ...matched.profile,
+      authProvider: matched.profile.authProvider || 'local',
+    };
+    saveActiveSession({ uid: matched.uid, isDemo: false, rememberMe, authProvider: 'local' });
+    setUser(profile);
+    setAppLanguage(profile.preferredLanguage);
     return { ok: true };
   }, []);
+
+  const loginWithGoogle = useCallback(async () => {
+    const res = await signInWithGooglePopup();
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+    if (res.redirected) {
+      return { ok: true, redirected: true };
+    }
+    if (!res.user) {
+      return { ok: false, error: 'Google sign-in did not return an account profile.' };
+    }
+    hydrateGoogleUser(res.user);
+    return { ok: true };
+  }, [hydrateGoogleUser]);
 
   const register = useCallback(async (payload: RegisterPayload) => {
     const normalized = payload.email.trim().toLowerCase();
@@ -138,6 +236,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       phone: payload.phone?.trim() || undefined,
       preferredLanguage: payload.preferredLanguage,
       timeZone: detectedTz,
+      authProvider: 'local',
       onboardingCompleted: true,
       isDemo: false,
       createdAt: nowIso,
@@ -146,17 +245,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     saveAccounts([...accounts, { uid, email: normalized, passwordHash, profile }]);
     saveWorkspaceData(uid, createEmptyWorkspace(uid));
-    saveActiveSession({ uid, isDemo: false, rememberMe: true });
+    saveActiveSession({ uid, isDemo: false, rememberMe: true, authProvider: 'local' });
     setUser(profile);
     setAppLanguage(payload.preferredLanguage);
     return { ok: true };
   }, []);
 
   const logout = useCallback(() => {
+    const wasGoogle = user?.authProvider === 'google';
     saveActiveSession(null);
     setUser(null);
     document.documentElement.classList.remove('dark');
-  }, []);
+    if (wasGoogle) {
+      void signOutFirebase();
+    }
+  }, [user]);
 
   const updateProfile = useCallback((patch: Partial<UserProfile>) => {
     setUser((prev) => {
@@ -170,9 +273,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAppLanguage(patch.preferredLanguage);
       }
       if (!prev.isDemo) {
-        const accounts = loadAccounts();
-        const next = accounts.map((a) => (a.uid === prev.uid ? { ...a, profile: updated } : a));
-        saveAccounts(next);
+        if (prev.authProvider === 'google') {
+          saveGoogleProfile(updated);
+        } else {
+          const accounts = loadAccounts();
+          const next = accounts.map((a) => (a.uid === prev.uid ? { ...a, profile: updated } : a));
+          saveAccounts(next);
+        }
       }
       return updated;
     });
@@ -183,6 +290,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!user) return { ok: false, error: 'No active session.' };
       if (user.isDemo) {
         return { ok: false, error: 'Password cannot be modified in Demo Mode.' };
+      }
+      if (user.authProvider === 'google') {
+        return {
+          ok: false,
+          error: 'This account is signed in with Google (Gmail). Manage your password in your Google Account.',
+        };
       }
       const accounts = loadAccounts();
       const idx = accounts.findIndex((a) => a.uid === user.uid);
@@ -204,7 +317,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!exists) {
       return {
         ok: true,
-        message: 'If an account matches this email, password reset instructions have been prepared (note: email delivery requires Firebase Auth configuration).',
+        message: 'If an account matches this email, password reset instructions have been prepared (for Gmail sign-in, use Continue with Google).',
       };
     }
     return {
@@ -215,14 +328,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const deleteAccount = useCallback(() => {
     if (!user) return;
+    const wasGoogle = user.authProvider === 'google';
     if (!user.isDemo) {
-      const accounts = loadAccounts().filter((a) => a.uid !== user.uid);
-      saveAccounts(accounts);
+      if (wasGoogle) {
+        deleteGoogleProfile(user.uid);
+      } else {
+        const accounts = loadAccounts().filter((a) => a.uid !== user.uid);
+        saveAccounts(accounts);
+      }
     }
     deleteWorkspaceData(user.uid);
     saveActiveSession(null);
     setUser(null);
     document.documentElement.classList.remove('dark');
+    if (wasGoogle) {
+      void deleteCurrentFirebaseUser();
+    }
   }, [user]);
 
   return (
@@ -231,7 +352,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         authReady,
         isDemo: Boolean(user?.isDemo),
+        googleAuthAvailable: isFirebaseAuthConfigured,
         login,
+        loginWithGoogle,
         loginDemo,
         register,
         logout,
